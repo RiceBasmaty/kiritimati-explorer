@@ -27,7 +27,7 @@ const material = new THREE.ShaderMaterial({
 });
 
 export class SeabedMap {
-  readonly size: number;
+  size: number;
   readonly center = new THREE.Vector2(1e9, 1e9);
   private target: THREE.WebGLRenderTarget;
   private readonly camera: THREE.OrthographicCamera;
@@ -59,6 +59,14 @@ export class SeabedMap {
     if (this.target.width === res) return;
     this.target.dispose();
     this.target = this.createTarget(res);
+    this.dirty = true;
+  }
+
+  /** Change the covered square (world units); photo mode widens it for overhead views. */
+  setSize(size: number): void {
+    const h = (this.size = size) / 2;
+    Object.assign(this.camera, { left: -h, right: h, top: h, bottom: -h });
+    this.camera.updateProjectionMatrix();
     this.dirty = true;
   }
 

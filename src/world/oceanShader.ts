@@ -105,6 +105,9 @@ void main() {
   if (facet.y < 0.0) facet = -facet;
   vec3 V = normalize(cameraPosition - vWorldPos);
   float camDist = length(cameraPosition - vWorldPos);
+  // Close to the camera the grid's facets are metres wide and read as flat plates:
+  // fade to the smooth wave normal there, keeping the faceted look at range.
+  facet = normalize(mix(normalize(vSmoothNormal), facet, smoothstep(14.0, 48.0, camDist)));
 
   // --- Depth-based colour
   float bed = seabedHeight(vWorldPos.xz);

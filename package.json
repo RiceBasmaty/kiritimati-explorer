@@ -15,7 +15,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run test",
-    "shots": "node scripts/shots.mjs"
+    "shots": "node scripts/shots.mjs",
+    "geocheck": "node scripts/geocheck.mjs",
+    "geo:build": "cd tools/geo && .venv/bin/python build.py"
   },
   "dependencies": {
     "postprocessing": "^6.39.6",
