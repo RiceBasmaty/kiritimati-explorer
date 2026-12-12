@@ -65,6 +65,7 @@ export const buildPlaceholder: IslandBuilder = ({ place, originX, originZ, heigh
   // Buoy on the downwind (western) approach, bobbing on the swell.
   const buoyX = -(radialRadius(profile, Math.PI) + profile.reefOffset + 14);
   const marker = new THREE.Mesh(mergeGeometries(buoyGeometry(nearestToken(place.stamp.color)))!, stylisedMaterial);
+  marker.scale.setScalar(0.4); // 40% of the Phase 1.5 buoy
   marker.castShadow = true;
   marker.position.set(buoyX, 0, 0);
   root.add(marker);
@@ -78,7 +79,7 @@ export const buildPlaceholder: IslandBuilder = ({ place, originX, originZ, heigh
 
   return {
     group: root,
-    colliders: [polygonCollider(coast), circleCollider(originX + buoyX, originZ, 1.4)],
+    colliders: [polygonCollider(coast), circleCollider(originX + buoyX, originZ, 0.6)],
     sheltered: [{ x: originX, z: originZ, radius: extent * 0.9 }],
     spawn: { x: originX + buoyX - 20, z: originZ, heading: Math.PI / 2 },
     update(_dt, time) {

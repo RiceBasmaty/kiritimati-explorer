@@ -43,7 +43,12 @@ const SWAY_VERTEX = /* glsl */ `
 {
   float w = sway.x;
   if (w > 0.0) {
-    vec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+#ifdef USE_INSTANCING
+    mat4 swayModel = modelMatrix * instanceMatrix;
+#else
+    mat4 swayModel = modelMatrix;
+#endif
+    vec3 wp = (swayModel * vec4(transformed, 1.0)).xyz;
     float phase = dot(wp.xz, vec2(0.21, 0.17));
     float f = max(sway.y, 0.1);
     vec3 dir = vec3(uWind.x, 0.0, uWind.y);
@@ -51,8 +56,9 @@ const SWAY_VERTEX = /* glsl */ `
     float gust = 0.75 + 0.25 * sin(uTime * 0.37 + phase * 0.3);
     vec3 offset = dir * (0.5 + 0.5 * sin(uTime * f + phase)) * w * 0.35 * uWindStrength * gust
                 + perp * sin(uTime * f * 1.9 + phase - w * 3.0) * w * 0.22;
-    // Back into object space (island/boat groups are rotation + translation only).
-    transformed += offset * mat3(modelMatrix);
+    // Back into object space (rotation + uniform scale: R^T offset / s).
+    float s2 = dot(swayModel[0].xyz, swayModel[0].xyz);
+    transformed += offset * mat3(swayModel) / max(s2, 1e-6);
   }
 }
 `;

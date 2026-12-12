@@ -19,6 +19,8 @@ export interface QualityLevel {
   /** Shadow map resolution (0 = shadows off). */
   readonly shadowMapSize: number;
   readonly bloom: boolean;
+  /** Multiplier on per-object cull distances (vegetation, city chunks). */
+  readonly detailDistance: number;
   /** Cloud layers in the sky shader (1–3). */
   readonly cloudLayers: number;
   /** Seabed height map resolution. */
@@ -26,9 +28,9 @@ export interface QualityLevel {
 }
 
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { name: 'low', maxPixelRatio: 0.85, waveCount: 3, oceanSegments: 128, msaa: 0, shadowMapSize: 0, bloom: false, cloudLayers: 1, seabedResolution: 512 },
-  { name: 'medium', maxPixelRatio: 1.25, waveCount: 4, oceanSegments: 176, msaa: 0, shadowMapSize: 1024, bloom: true, cloudLayers: 2, seabedResolution: 512 },
-  { name: 'high', maxPixelRatio: 2, waveCount: 4, oceanSegments: 224, msaa: 4, shadowMapSize: 2048, bloom: true, cloudLayers: 3, seabedResolution: 1024 },
+  { name: 'low', maxPixelRatio: 0.85, waveCount: 3, oceanSegments: 128, msaa: 0, shadowMapSize: 0, bloom: false, detailDistance: 0.5, cloudLayers: 1, seabedResolution: 512 },
+  { name: 'medium', maxPixelRatio: 1.25, waveCount: 4, oceanSegments: 176, msaa: 0, shadowMapSize: 1024, bloom: true, detailDistance: 0.75, cloudLayers: 2, seabedResolution: 512 },
+  { name: 'high', maxPixelRatio: 2, waveCount: 4, oceanSegments: 224, msaa: 4, shadowMapSize: 2048, bloom: true, detailDistance: 1, cloudLayers: 3, seabedResolution: 1024 },
 ];
 
 export interface AdaptiveQualityOptions {

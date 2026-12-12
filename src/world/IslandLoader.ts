@@ -3,16 +3,28 @@
  *
  * Each place may have a custom module at `src/islands/<id>.ts`, discovered
  * automatically with `import.meta.glob` and code-split by Vite, so it is only
- * downloaded when the boat approaches. Places without a module get the
- * placeholder cay. Adding a place therefore never requires engine changes.
+ * downloaded when the boat approaches. Places with baked geodata but no
+ * module are built generically from `public/world/<id>.bin`; places with
+ * neither get the placeholder cay. Adding a place never requires engine changes.
  */
 import type * as THREE from 'three';
 import type { Place } from '../data/places';
 import { buildPlaceholder } from '../islands/placeholder';
-import type { IslandInstance, IslandModule, Region } from '../islands/types';
+import { buildFromBakedData } from '../islands/real';
+import type { IslandInstance, IslandModule, Region, Trigger } from '../islands/types';
 import type { Collider } from './colliders';
 
-const modules = import.meta.glob<IslandModule>(['../islands/*.ts', '!../islands/types.ts', '!../islands/placeholder.ts', '!../islands/dispose.ts', '!../islands/*.test.ts']);
+const modules = import.meta.glob<IslandModule>([
+  '../islands/*.ts',
+  '!../islands/types.ts',
+  '!../islands/placeholder.ts',
+  '!../islands/dispose.ts',
+  '!../islands/real.ts',
+  '!../islands/vegetation.ts',
+  '!../islands/buildings.ts',
+  '!../islands/landmarks.ts',
+  '!../islands/*.test.ts',
+]);
 
 function moduleFor(id: string): (() => Promise<IslandModule>) | undefined {
   return modules[`../islands/${id}.ts`];
@@ -27,6 +39,8 @@ export interface IslandLoaderOptions {
   loadRadius: number;
   unloadRadius: number;
   heightAt: (x: number, z: number) => number;
+  /** Extent of a place around its gamePos (from the chart index); load/unload distances are measured from it. */
+  radiusOf?: (id: string) => number;
   onChange?: () => void;
 }
 
@@ -37,6 +51,7 @@ export class IslandLoader {
   /** Flattened views, rebuilt only when the loaded set changes. */
   colliders: Collider[] = [];
   sheltered: Region[] = [];
+  triggers: Trigger[] = [];
 
   constructor(
     private readonly scene: THREE.Object3D,
@@ -58,7 +73,7 @@ export class IslandLoader {
 
   update(dt: number, time: number, x: number, z: number): void {
     for (const place of this.places) {
-      const d = Math.hypot(place.gamePos[0] - x, place.gamePos[1] - z);
+      const d = Math.hypot(place.gamePos[0] - x, place.gamePos[1] - z) - (this.opts.radiusOf?.(place.id) ?? 0);
       const slot = this.slots.get(place.id);
       if (!slot && d < this.opts.loadRadius) {
         const p = this.load(place);
@@ -75,7 +90,7 @@ export class IslandLoader {
     this.slots.set(place.id, { status: 'loading', token });
     try {
       const loader = moduleFor(place.id);
-      const builder = loader ? (await loader()).build : buildPlaceholder;
+      const builder = loader ? (await loader()).build : place.geo ? buildFromBakedData : buildPlaceholder;
       const instance = await builder({
         place,
         originX: place.gamePos[0],
@@ -112,6 +127,7 @@ export class IslandLoader {
     const loaded = [...this.slots.values()].flatMap((s) => (s.status === 'loaded' ? [s.instance] : []));
     this.colliders = loaded.flatMap((i) => i.colliders);
     this.sheltered = loaded.flatMap((i) => i.sheltered);
+    this.triggers = loaded.flatMap((i) => i.triggers ?? []);
     this.opts.onChange?.();
   }
 

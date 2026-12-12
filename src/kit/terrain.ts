@@ -28,6 +28,10 @@ export interface TerrainOptions {
   /** Override the default height/slope colouring. */
   colorAt?: (x: number, z: number, h: number, slope: number, out: THREE.Color) => THREE.Color;
   seed?: number;
+  /** Skip grid cells whose centre this returns true for (e.g. covered by a finer mesh). */
+  skip?: (x: number, z: number) => boolean;
+  /** Mesh name prefix. */
+  name?: string;
 }
 
 /** 2D value noise in [0, 1] for colour variation (cheap, deterministic). */
@@ -89,6 +93,7 @@ export function buildTerrain(opts: TerrainOptions): THREE.Group {
     for (let i = 0; i < nx; i++) {
       const x0 = minX + i * step, x1 = x0 + step;
       const z0 = minZ + j * step, z1 = z0 + step;
+      if (opts.skip?.(x0 + step / 2, z0 + step / 2)) continue;
       const h00 = hs[j * (nx + 1) + i]!, h10 = hs[j * (nx + 1) + i + 1]!;
       const h01 = hs[(j + 1) * (nx + 1) + i]!, h11 = hs[(j + 1) * (nx + 1) + i + 1]!;
       // Alternate the diagonal for a less regular, more hand-made look.
@@ -103,7 +108,7 @@ export function buildTerrain(opts: TerrainOptions): THREE.Group {
   }
 
   const group = new THREE.Group();
-  group.name = 'terrain';
+  group.name = opts.name ?? 'terrain';
   for (const [key, b] of buckets) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));

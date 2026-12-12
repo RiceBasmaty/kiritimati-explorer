@@ -22,6 +22,17 @@ export interface Region {
   radius: number;
 }
 
+/** A zone that fires once when the boat enters it (tutorial goals, discoveries). */
+export interface Trigger {
+  id: string;
+  /** World-space centre and radius. */
+  x: number;
+  z: number;
+  radius: number;
+  /** Toast shown when it fires (HTML, trusted authoring content). */
+  message?: string;
+}
+
 export interface IslandInstance {
   /** Root object, positioned in world space by the island itself. */
   readonly group: THREE.Object3D;
@@ -35,6 +46,8 @@ export interface IslandInstance {
   readonly sheltered: readonly Region[];
   /** Where a boat starts or returns to (harbour mouth). */
   readonly spawn?: SpawnPoint;
+  /** One-shot zones (see Trigger). */
+  readonly triggers?: readonly Trigger[];
   /** Per-frame animation hook (flags, people, smoke…). Optional. */
   update?(dt: number, time: number): void;
   dispose(): void;
