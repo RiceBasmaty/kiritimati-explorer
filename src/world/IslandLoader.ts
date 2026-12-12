@@ -1,0 +1,122 @@
+/**
+ * Streams islands in and out by distance.
+ *
+ * Each place may have a custom module at `src/islands/<id>.ts`, discovered
+ * automatically with `import.meta.glob` and code-split by Vite, so it is only
+ * downloaded when the boat approaches. Places without a module get the
+ * placeholder cay. Adding a place therefore never requires engine changes.
+ */
+import type * as THREE from 'three';
+import type { Place } from '../data/places';
+import { buildPlaceholder } from '../islands/placeholder';
+import type { IslandInstance, IslandModule, Region } from '../islands/types';
+import type { Collider } from './colliders';
+
+const modules = import.meta.glob<IslandModule>(['../islands/*.ts', '!../islands/types.ts', '!../islands/placeholder.ts', '!../islands/dispose.ts', '!../islands/*.test.ts']);
+
+function moduleFor(id: string): (() => Promise<IslandModule>) | undefined {
+  return modules[`../islands/${id}.ts`];
+}
+
+type Slot =
+  | { status: 'loading'; token: number }
+  | { status: 'loaded'; instance: IslandInstance }
+  | { status: 'failed' };
+
+export interface IslandLoaderOptions {
+  loadRadius: number;
+  unloadRadius: number;
+  heightAt: (x: number, z: number) => number;
+  onChange?: () => void;
+}
+
+export class IslandLoader {
+  private readonly slots = new Map<string, Slot>();
+  private token = 0;
+  /** Flattened views, rebuilt only when the loaded set changes. */
+  colliders: Collider[] = [];
+  shallows: Region[] = [];
+  sheltered: Region[] = [];
+
+  constructor(
+    private readonly scene: THREE.Object3D,
+    private readonly places: readonly Place[],
+    private readonly opts: IslandLoaderOptions,
+  ) {}
+
+  /** Load a place right now (used for the starting island). */
+  async ensure(place: Place): Promise<IslandInstance | null> {
+    const slot = this.slots.get(place.id);
+    if (slot?.status === 'loaded') return slot.instance;
+    return this.load(place);
+  }
+
+  get(id: string): IslandInstance | null {
+    const slot = this.slots.get(id);
+    return slot?.status === 'loaded' ? slot.instance : null;
+  }
+
+  update(dt: number, time: number, x: number, z: number): void {
+    for (const place of this.places) {
+      const d = Math.hypot(place.gamePos[0] - x, place.gamePos[1] - z);
+      const slot = this.slots.get(place.id);
+      if (!slot && d < this.opts.loadRadius) void this.load(place);
+      else if (slot && d > this.opts.unloadRadius) this.unload(place.id);
+    }
+    for (const slot of this.slots.values()) if (slot.status === 'loaded') slot.instance.update?.(dt, time);
+  }
+
+  private async load(place: Place): Promise<IslandInstance | null> {
+    const token = ++this.token;
+    this.slots.set(place.id, { status: 'loading', token });
+    try {
+      const loader = moduleFor(place.id);
+      const builder = loader ? (await loader()).build : buildPlaceholder;
+      const instance = await builder({
+        place,
+        originX: place.gamePos[0],
+        originZ: place.gamePos[1],
+        heightAt: this.opts.heightAt,
+      });
+      const current = this.slots.get(place.id);
+      // Unloaded (or reloaded) while we were awaiting: discard this result.
+      if (current?.status !== 'loading' || current.token !== token) {
+        instance.dispose();
+        return null;
+      }
+      this.scene.add(instance.group);
+      this.slots.set(place.id, { status: 'loaded', instance });
+      this.rebuildViews();
+      return instance;
+    } catch (err) {
+      console.error(`[islands] failed to load "${place.id}"`, err);
+      this.slots.set(place.id, { status: 'failed' });
+      return null;
+    }
+  }
+
+  private unload(id: string): void {
+    const slot = this.slots.get(id);
+    this.slots.delete(id);
+    if (slot?.status === 'loaded') {
+      slot.instance.dispose();
+      this.rebuildViews();
+    }
+  }
+
+  private rebuildViews(): void {
+    const loaded = [...this.slots.values()].flatMap((s) => (s.status === 'loaded' ? [s.instance] : []));
+    this.colliders = loaded.flatMap((i) => i.colliders);
+    this.shallows = loaded.flatMap((i) => i.shallows);
+    this.sheltered = loaded.flatMap((i) => i.sheltered);
+    this.opts.onChange?.();
+  }
+
+  loadedIds(): string[] {
+    return [...this.slots.entries()].filter(([, s]) => s.status === 'loaded').map(([id]) => id);
+  }
+
+  dispose(): void {
+    for (const id of [...this.slots.keys()]) this.unload(id);
+  }
+}
