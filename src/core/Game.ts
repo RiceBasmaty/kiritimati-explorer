@@ -25,6 +25,8 @@ import { ChartGeo, type GeoMap, warpGeo } from '../world/chartGeo';
 import { Warp } from '../geo/warp';
 import { inflate } from '../world/placeData';
 import { ShoreField, TimeLapse } from '../world/timeLapse';
+import { type Backdrop, loadBackdrop } from '../world/Backdrop';
+import type { Collider } from '../world/colliders';
 import { bearingDistance, Chart, type ChartFrame, ChartRenderer, Minimap } from '../ui/Chart';
 import { settings } from './Settings';
 import { SeabedMap } from '../world/SeabedMap';
@@ -102,6 +104,9 @@ export class Game {
   timeLapse: TimeLapse | null = null;
   /** Current time-lapse multiplier (game metres per metre sailed). */
   lapse = 1;
+  private backdrop: Backdrop | null = null;
+  private collidersFrom: readonly Collider[] | null = null;
+  private allColliders: readonly Collider[] = [];
   /** Floating origin: the scene is rendered relative to this point (world metres). */
   readonly origin = { x: 0, z: 0 };
   private chart: Chart | null = null;
@@ -194,6 +199,15 @@ export class Game {
       this.warp = warp;
       this.chartGeo = warpGeo(warp);
       if (shore) this.timeLapse = new TimeLapse(shore, PLACES, (id, lon, lat) => warp.byId.get(id)!.realToGame(lon, lat));
+      // The east-coast backdrop is scenery: load it in the background.
+      void loadBackdrop(inflate, (lon, lat) => warp.realToGame(lon, lat))
+        .then((b) => {
+          this.backdrop = b;
+          this.scene.add(b.group);
+          this.collidersFrom = null;
+          this.culler.collect(this.scene);
+        })
+        .catch((e: unknown) => console.warn('[world] backdrop unavailable', e));
     }
     if (this.chartData) this.createChart(this.chartData);
     const island = await this.islands.ensure(start);
@@ -260,7 +274,7 @@ export class Game {
     if (this.states.state !== 'SAILING') return;
     const input = this.scriptedInput ?? (this.started ? { steer: this.input.axis('steer'), sail: this.input.axis('sail') } : { steer: 0, sail: 0 });
     this.lapse = this.timeLapse?.at(s.x, s.z) ?? 1;
-    const impact = this.boat.fixedUpdate(dt, input, this.windSample, this.islands.colliders, this.lapse);
+    const impact = this.boat.fixedUpdate(dt, input, this.windSample, this.colliders, this.lapse);
     if (impact > 1.5) this.events.emit('boat:collided', { speed: impact });
   }
 
@@ -273,7 +287,7 @@ export class Game {
       const s = this.boat.state;
       this.wind.sample(this.time, s.x, s.z, this.windSample);
       this.lapse = this.timeLapse?.at(s.x, s.z) ?? 1;
-      this.boat.fixedUpdate(dt, input, this.windSample, this.islands.colliders, this.lapse);
+      this.boat.fixedUpdate(dt, input, this.windSample, this.colliders, this.lapse);
       this.recentre(s.x, s.z);
       this.ocean.update(this.time, s.x, s.z, this.origin.x, this.origin.z);
       this.boat.render(1, dt, this.windSample, heightAt);
@@ -369,6 +383,16 @@ export class Game {
     if (!force && Math.hypot(x - this.origin.x, z - this.origin.z) < WORLD.ORIGIN_RECENTRE) return;
     this.origin.x = Math.round(x / WORLD.ORIGIN_SNAP) * WORLD.ORIGIN_SNAP;
     this.origin.z = Math.round(z / WORLD.ORIGIN_SNAP) * WORLD.ORIGIN_SNAP;
+  }
+
+  /** Island colliders plus the backdrop coast (cached until the loaded set changes). */
+  private get colliders(): readonly Collider[] {
+    const islands = this.islands.colliders;
+    if (this.collidersFrom !== islands) {
+      this.collidersFrom = islands;
+      this.allColliders = this.backdrop ? [...islands, ...this.backdrop.colliders] : islands;
+    }
+    return this.allColliders;
   }
 
   private createChart(data: ChartData): void {
@@ -517,6 +541,7 @@ export class Game {
     this.input.dispose();
     this.chase.dispose();
     this.islands.dispose();
+    this.backdrop?.dispose();
     this.boat.dispose();
     this.birds.dispose();
     this.ocean.dispose();

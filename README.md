@@ -80,12 +80,18 @@ teal arrow, and the next destination with a coral notch.
 Islands are built from open data by an offline pipeline
 ([`tools/geo/`](tools/geo/README.md)): OpenStreetMap coastlines, reefs, land
 use, parks, trees and buildings (via Overture Maps) and the Copernicus DEM.
-The results are committed as compact binary files in `public/world/` and
-lazy-loaded per island; the game never calls a map API. Each island keeps its
-real shape at its own scale (`islandScale` in `places.json`): atolls are
-scaled up, big islands down, with full detail inside a `walkableZone` and a
-compressed outer ring so large coastlines fit between neighbours. Distances
-*between* islands are the game's own (approved `gamePos`). Attribution and
+The results are committed as compact, gzip-compressed tile pyramids in
+`public/world/<id>/` and streamed per tile as the boat approaches; the game
+never calls a map API. Every place is at **1:1** (one game metre is one real
+metre) inside its port zone: harbours, towns, people and the boat are true to
+size. Grande Terre and Viti Levu are too big to fit between their neighbours,
+so beyond a 1:1 port zone they are shrunk as a whole (×0.33, a similarity, so
+their outlines keep their shape). The ocean between places is compressed: the
+world is the approved route layout (`gamePos`) × `world.stretch` (110), and a
+continuous warp (`src/geo/warp.ts`, solved offline by `npm run geo:layout`)
+maps every point to real lon/lat. A time-lapse multiplier, 1× near land and
+growing with the distance to shore, makes the crossings take minutes
+(`src/world/timeLapse.ts`, slow zones in `places.json`). Attribution and
 licence notes: [ATTRIBUTION.md](ATTRIBUTION.md).
 
 ## Art direction
@@ -100,8 +106,10 @@ To restyle the game, change those two files.
 All places live in [`src/data/places.json`](src/data/places.json); it is
 validated at load time and by the test suite. To add a place, add an entry.
 That's it: until it has data, it appears as a placeholder sand cay with a
-buoy in its stamp colour. Give it `islandScale`, `walkableZone` and a `geo`
-block and run `npm run geo:build -- <id>` to build it from real data. For hero
+buoy in its stamp colour. Give it a `world` block (`farScale`, `timeLapse`,
+`slowZones`), a `walkableZone` and a `geo` block, run `npm run geo:layout`
+(warp, shore field, `landRadiusM`) and `npm run geo:build -- <id>` to build it
+from real data. For hero
 content on top (landmarks), add `src/islands/<id>.ts` exporting `build` (see
 `src/islands/au.ts`); it is discovered and lazy-loaded automatically.
 

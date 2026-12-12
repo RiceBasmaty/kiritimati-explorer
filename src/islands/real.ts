@@ -24,7 +24,7 @@ import { type Level, PlaceData, type TileData } from '../world/placeData';
 import { LandClass, type Flora } from '../world/worldData';
 import { buildCity } from './buildings';
 import { disposeObject } from './dispose';
-import type { IslandBuildContext, IslandInstance, Region, SpawnPoint, Trigger } from './types';
+import type { IslandBuildContext, IslandInstance, Jetty, Region, SpawnPoint, Trigger } from './types';
 import { instancePlants, scatterTile, type Plant } from './vegetation';
 
 export interface Decoration {
@@ -282,25 +282,29 @@ export class TileStreamer {
   }
 }
 
-function dockMarker(data: PlaceData, buoyToken: Token): { group: THREE.Group; buoy: THREE.Object3D; buoyPos: [number, number]; spawn: SpawnPoint | null } | null {
+function dockMarker(data: PlaceData, buoyToken: Token): { group: THREE.Group; buoy: THREE.Object3D; buoyPos: [number, number]; spawn: SpawnPoint | null; jetty: Jetty } | null {
   const dock = data.header.dock;
   if (!dock) return null;
   let [x, z] = dock;
-  // Find the direction of deepest water nearby, then walk to the shoreline.
+  // The dock coordinate may sit a little inland: head for the nearest water (in 48 directions, up to 1 km),
+  // preferring the deeper side on ties, then walk to the shoreline.
   let bestA = 0;
-  let bestH = Infinity;
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    let sum = 0;
-    for (const r of [15, 30, 60]) sum += data.height(x + Math.cos(a) * r, z + Math.sin(a) * r);
-    if (sum < bestH) {
-      bestH = sum;
-      bestA = a;
+  let bestD = Infinity;
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    for (let r = 0; r <= 1000 && r < bestD + 1; r += 4) {
+      if (data.height(x + Math.cos(a) * r, z + Math.sin(a) * r) >= 0) continue;
+      const deeper = data.height(x + Math.cos(a) * (r + 40), z + Math.sin(a) * (r + 40)) < data.height(x + Math.cos(bestA) * (bestD + 40), z + Math.sin(bestA) * (bestD + 40));
+      if (r < bestD || (r === bestD && deeper)) {
+        bestD = r;
+        bestA = a;
+      }
+      break;
     }
   }
   const dx = Math.cos(bestA);
   const dz = Math.sin(bestA);
-  for (let i = 0; i < 200 && data.height(x, z) > 0.4; i++) {
+  for (let i = 0; i < 1000 && data.height(x, z) > 0.4; i++) {
     x += dx;
     z += dz;
   }
@@ -334,7 +338,7 @@ function dockMarker(data: PlaceData, buoyToken: Token): { group: THREE.Group; bu
   buoy.position.set(buoyPos[0], 0, buoyPos[1]);
   group.add(buoy);
   const heading = Math.atan2(dx, -dz);
-  return { group, buoy, buoyPos, spawn: { x: x + dx * (len + 30), z: z + dz * (len + 30), heading } };
+  return { group, buoy, buoyPos, spawn: { x: x + dx * (len + 30), z: z + dz * (len + 30), heading }, jetty: { x, z, dx, dz, len, deckY } };
 }
 
 /** Lagoons from the overview classes: one sheltered circle per place (swell damping). */
@@ -400,6 +404,7 @@ export async function buildRealIsland(ctx: IslandBuildContext, data: PlaceData, 
     sheltered,
     streamer,
     groundAt: (x, z) => data.height(x - originX, z - originZ),
+    ...(dock ? { jetty: { ...dock.jetty, x: dock.jetty.x + originX, z: dock.jetty.z + originZ } } : {}),
     ...(spawn ? { spawn } : {}),
     ...(decoration.triggers ? { triggers: decoration.triggers } : {}),
     update(dt, time, fx, fz) {

@@ -44,9 +44,11 @@ src/
     Wind.ts            Deterministic trade-wind field
     colliders.ts       Circle and polygon colliders (2D x/z)
     IslandLoader.ts    Streams island modules in/out by distance (from each island's chart radius)
-    worldData.ts       Reader for baked island files (PPW1) and the chart index
-    projection.ts      Per-island lens projection (mirror of tools/geo/projection.py)
-    chartGeo.ts        Approximate world ↔ lon/lat for the chart (affine + residuals)
+    worldData.ts       Land classes, flora, chart index loader
+    placeData.ts       Reader for a place's tile pyramid (base.ppz, L1/L0 tiles; PPW1, gzip)
+    timeLapse.ts       Shore-distance field + time-lapse curve and slow zones
+    Backdrop.ts        Australian east coast (Jervis Bay–Cape York) low-detail backdrop
+    chartGeo.ts        GeoMap interface: the runtime warp, or an affine fit before it loads
     geo.ts             0–360 longitude maths, great-circle distance, heading convention
   boat/
     BoatPhysics.ts     Pure arcade sailing model (tested)
@@ -57,7 +59,7 @@ src/
     ChaseCamera.ts     Chase camera: lag, roll share, speed zoom, scripted override
   islands/
     types.ts           IslandInstance / IslandBuilder contract
-    real.ts            Island from baked data: terrain, classes, vegetation, colliders, dock
+    real.ts            Island from baked data: TileStreamer (LOD terrain, trees, buildings), colliders, dock
     vegetation.ts      Instanced plants per land class and flora
     buildings.ts       OSM footprints → facades, roofs, massing (chunked)
     au.ts              Sydney: hero landmarks at real positions (module file name = place id)
@@ -84,7 +86,11 @@ src/
     places.ts          Types, validation, VERIFY handling
   player/, save/       Reserved for Phase 2
   styles/main.css      Design tokens + UI components
-public/world/          Baked island data (<id>.bin) and chart.json, built by tools/geo
+  geo/warp.ts          Runtime warp: world game metres ↔ real lon/lat (zones exact, ocean field)
+  core/scale.ts        Canonical real-world sizes (boat, person, storey, palms, pines; tested)
+  kit/tileMesh.ts      Flat-shaded LOD chunks from node grids (skirts hide LOD seams)
+  kit/person.ts        Low-poly people at 1.7 m in everyday poses
+public/world/          warp.bin, shore.ppz, backdrop.ppz, chart.json and <id>/ tile pyramids, built by tools/geo
 tools/geo/             Offline Python pipeline (Overture/OSM + Copernicus DEM → public/world)
 scripts/               shots.mjs (photo presets), geocheck.mjs (outline overlay check)
 ```
@@ -115,16 +121,21 @@ simulation states, so motion stays smooth at any refresh rate.
 
 ## Conventions
 
-- **World axes:** +x east, −z north, +y up. 1 unit ≈ 1 m.
+- **World axes:** +x east, −z north, +y up. 1 unit = 1 m, and 1:1 with the
+  real world inside every port zone (see Scale and the warp).
+- **Floating origin:** the simulation runs in world metres (float64). `Game`
+  renders the scene shifted by a snapped origin near the boat (re-centred
+  beyond 2 km, on a 1 km grid), so float32 GPU maths stays precise 300 km out.
+  Shader inputs in world space are made relative on the CPU (`uFocus`, the
+  seabed centre, and each wave's phase k·(dir·origin), folded into `uPhases`).
 - **Headings:** radians, 0 = north (−z), increasing clockwise (π/2 = east).
   Vector = `(sin h, −cos h)`. three.js `rotation.y = −heading`.
 - **Wind:** `from` is a meteorological bearing (where it blows *from*).
   `trueWindAngle` is signed: + means wind over the starboard side.
 - **Longitude:** stored and computed in 0–360 (`lon360`). Convert to ±180
   only for display (`toLon180`). The route crosses the antimeridian.
-- **`gamePos`** in `places.json` is `[x, z]` in world units. The map is
-  compressed and hand-placed; a unit test checks every leg is 30–90 s at
-  `BOAT.CRUISE_SPEED`.
+- **`gamePos`** in `places.json` is the approved route layout; a place's
+  world position (`place.pos`, the warp anchor) is `gamePos × world.stretch`.
 
 ## Key systems
 
@@ -168,37 +179,50 @@ via `kit/batch.ts` into spatial chunks; baked islands use `islands/real.ts`
 goal at the Heads), which `Game` turns into a toast and a `trigger:entered`
 event.
 
-### Real geography (`tools/geo/`, `world/worldData.ts`, `islands/real.ts`)
+### Real geography (`tools/geo/`, `geo/warp.ts`, `world/placeData.ts`, `islands/real.ts`)
 
-Offline, `tools/geo/build.py` clips OSM/Overture layers and the Copernicus
-DEM to each place's bbox, projects to local metres and through a radial lens
-(uniform `islandScale` out to the walkable zone's far corner, then an
-exponential, C¹-continuous squeeze to `maxRadius`, optionally per bearing),
-then rasterises a coarse grid (whole island) and a fine grid (walkable zone)
-of int16 heights and uint8 land classes, plus coast/reef rings, building
-footprints and tree points, into one PPW1 file per place (≈ 50–900 KB). It
-also writes `chart.json` (simplified world-space coastlines, loaded at boot
-for the chart and for streaming radii) and validates that no two islands
-overlap at their approved positions.
+**Layout and warp.** `tools/geo/layout.py` (`npm run geo:layout`) solves the
+world: each place has an exact zone map (1:1, or for Grande Terre and Viti
+Levu a 1:1 port zone blended into a ×0.33 similarity around the island's
+centroid); the ocean between zones is a thin-plate field on a 2 km grid,
+untangled so it never folds. It writes `warp.bin` (int16 residuals over an
+affine fit, plus a per-node zone index so the runtime uses a zone's exact map
+wherever a whole cell is inside it), `shore.ppz` (distance to land, 500 m
+cells, for the time-lapse), `backdrop.ppz` and `landRadiusM` per place, and
+checks a ≥ 12 km open-sea gap and the real size ranking (LAYOUT.md).
 
-At runtime `IslandData` reads the file without copying (typed-array views),
-`real.ts` builds a coarse terrain mesh plus a fine mesh snapped to it
-(midpoints stitched, no cracks), colours by class, scatters instanced
-vegetation by flora (temperate, tropical, atoll, Norfolk), adds coastline
-polygon colliders and a dock marker. Place modules add hero content through
-`decorate`: Sydney places its landmarks with `projection.toGame(lon, lat)`,
-so they sit exactly on the baked coast. `projection.test.ts` checks the TS
-lens against fixtures computed by the Python one.
+**Tiles.** `tools/geo/build.py` clips OSM/Overture layers and the Copernicus
+DEM to each zone and bakes a pyramid per place: `base.ppz` (an overview grid
+of the whole zone at 64 m (128 m for the big islands), coast/reef rings, the
+tile index, the zone map), L1 tiles (2,048 m at 16 m, with building
+footprints and tree points) wherever there is land, reef or shallows, and L0
+tiles (512 m at 4 m) inside the walkable zone. Heights are int16 × 0.05 m,
+delta-encoded along x; files are gzip PPW1, inflated with
+DecompressionStream.
+
+**Streaming.** `TileStreamer` (in `real.ts`) loads L1 within 4.5 km and L0
+within 1.1 km of the boat (hysteresis 1.3×, three requests in flight), builds
+flat-shaded chunks with skirts and hides a coarser chunk once the finer one
+is ready. Within 1.8 km it builds the tile's detail: scattered vegetation by
+flora, OSM trees at real size and the buildings. Place modules add hero
+content through `decorate`, placing it with `data.local(lon, lat)`; Sydney's
+landmarks are at their real size and height (`au.ts`).
+
+**Time-lapse.** The boat's physics are untouched; only its displacement is
+multiplied by m(d) = min(1000, 1 + rate·max(0, d_km − start_km)²), where d is the
+distance to shore (defaults start 1 km, rate 3; atolls 0.5 km, 6). Slow zones
+in `places.json` raise it (Sydney's harbour stretch, ≥ 4×) or cap it (1× at
+landmarks); caps apply last. The HUD shows the multiplier beside the heading.
+`timeLapse.test.ts` sails Circular Quay → the Heads at cruise: 320 s.
 
 ### Navigation chart (`ui/Chart.ts`)
 
 A 2D canvas drawn from `chart.json`: paper, shallow-water tint bands (wide
 strokes under the land fill), ink coastline, dashed reef, graticule, compass
 rose, route, wake trail (recorded by `Game`), boat, wind and waypoint. The
-world layout has no single projection, so `ChartGeo` fits lon from x and lat
-from z by least squares and spreads the per-place residuals (Shepard 1/d²):
-exact at every place, smooth between. Waypoint distances use great-circle
-distance through that mapping. The chart does not pause the game; the
+graticule, the position readout and waypoint distances use the runtime warp
+(`warpGeo`), exact in every zone; great-circle distances are therefore real.
+Before warp.bin loads, `ChartGeo` (an affine fit of the anchors) stands in. The chart does not pause the game; the
 minimap reuses the renderer at ~8 Hz.
 
 ### Adaptive quality (`core/Quality.ts`)

@@ -51,6 +51,8 @@ export interface IslandInstance {
   readonly triggers?: readonly Trigger[];
   /** Tile streamer of a baked place (stats, change tracking). */
   readonly streamer?: TileStreamer;
+  /** The visitor jetty (world metres): shore end, unit direction out to sea, length and deck height. */
+  readonly jetty?: Jetty;
   /** Terrain height at a world position, if the place has height data there (else undefined). */
   groundAt?(x: number, z: number): number | undefined;
   /** Per-frame hook: streaming around the player (world x/z) and animation. Optional. */
@@ -71,4 +73,13 @@ export type IslandBuilder = (ctx: IslandBuildContext) => IslandInstance | Promis
 /** Shape of every lazily imported island module (`src/islands/<id>.ts`). */
 export interface IslandModule {
   build: IslandBuilder;
+}
+
+export interface Jetty {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  len: number;
+  deckY: number;
 }

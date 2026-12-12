@@ -40,6 +40,8 @@ export interface ShotPreset {
   chart?: { waypoint?: { x: number; z: number } };
   /** Disable distance fog (for map-like overhead views). */
   noFog?: boolean;
+  /** Stage the shot at this place's jetty: boat moored alongside, people on the deck, low camera from the water. */
+  dock?: string;
   /** People placed for the shot (scale references, everyday poses). */
   people?: Array<{ at: GeoPoint; facingDeg: number; pose: 'line' | 'basket' }>;
 }
@@ -163,24 +165,23 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
   },
   {
     name: 'scale-check',
-    description: 'Scale check at Funafuti: the boat moored on the lagoon side, a person on the jetty, houses behind (low camera)',
-    boat: { at: tv(179.19515, -8.52345), headingDeg: 0, sail: 0 },
+    description: 'Scale check at Funafuti: the boat moored at the jetty on the lagoon side, a person on the deck, houses behind (low camera)',
+    // Placed relative to the jetty at run time (see dockScene).
+    boat: { at: tv(179.1955, -8.5235), headingDeg: 0, sail: 0 },
     simulate: 3,
-    camera: { kind: 'fixed', position: tv(179.19480, -8.52395, 1.8), target: tv(179.19575, -8.52335, 3), fov: 50 },
+    camera: { kind: 'chase', yaw: 0, pitch: 0, distance: 20 },
     hud: false,
-    people: [
-      { at: tv(179.19535, -8.52345), facingDeg: 270, pose: 'line' },
-      { at: tv(179.19590, -8.52330), facingDeg: 200, pose: 'basket' },
-    ],
+    dock: 'tv',
   },
   {
     name: 'topdown-fongafale',
     description: 'Straight down on Fongafale (Funafuti) with the boat moored at the jetty',
     boat: { at: tv(179.19515, -8.52345), headingDeg: 0, sail: 0 },
     simulate: 2,
-    camera: { kind: 'fixed', position: tv(179.1965, -8.5235, 2400), target: tv(179.1965, -8.5235, 0), up: { x: 0, y: 0, z: -1 }, fov: TOPDOWN_FOV, far: 5000 },
+    camera: { kind: 'fixed', position: tv(179.1955, -8.5235, 1800), target: tv(179.1955, -8.5235, 0), up: { x: 0, y: 0, z: -1 }, fov: TOPDOWN_FOV, far: 4000 },
     hud: false,
     noFog: true,
+    dock: 'tv',
   },
 ];
 
@@ -213,7 +214,7 @@ interface ResolvedPreset extends Omit<ShotPreset, 'boat' | 'camera' | 'people'> 
 
 declare global {
   interface Window {
-    __shotReady?: { name: string; frameMs: number; drawCalls: number; triangles: number; quality: string; camera?: CameraPose };
+    __shotReady?: { name: string; frameMs: number; drawCalls: number; triangles: number; quality: string; camera?: CameraPose; tiles?: Record<string, unknown>; geometries?: number; textures?: number };
   }
 }
 
@@ -239,6 +240,7 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
     g.rotation.y = -p.facingDeg * DEG;
     game.scene.add(g);
   }
+  if (preset.dock) stageAtJetty(game, preset);
   game.fastForward(preset.simulate, { steer: 0, sail: 0 });
 
   if (preset.camera.kind === 'fixed') game.chase.override = preset.camera;
@@ -262,5 +264,33 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
   const N = 30;
   for (let i = 0; i < N; i++) await nextFrame();
   const frameMs = (performance.now() - t0) / N;
-  window.__shotReady = { name, frameMs, drawCalls: game.stats.drawCalls, triangles: game.stats.triangles, quality: game.quality.level.name, ...(preset.camera.kind === 'fixed' ? { camera: preset.camera } : {}) };
+  window.__shotReady = { name, frameMs, drawCalls: game.stats.drawCalls, triangles: game.stats.triangles, quality: game.quality.level.name, tiles: game.islands.tileStats(), geometries: game.renderer.info.memory.geometries, textures: game.renderer.info.memory.textures, ...(preset.camera.kind === 'fixed' ? { camera: preset.camera } : {}) };
+}
+
+/** Moor the boat alongside the jetty end, put two people on the deck and look back at the shore from low over the water. */
+function stageAtJetty(game: Game, preset: ResolvedPreset): void {
+  const j = game.islands.get(preset.dock!)?.jetty;
+  if (!j) throw new Error(`no jetty at ${preset.dock}`);
+  const px = -j.dz, pz = j.dx; // perpendicular (to the right looking out to sea)
+  const at = (t: number, side: number): [number, number] => [j.x + j.dx * t + px * side, j.z + j.dz * t + pz * side];
+  const [bx, bz] = at(j.len - 4, 5.2);
+  // Bow out to sea, parallel to the jetty.
+  game.boat.place(bx, bz, Math.atan2(j.dx, -j.dz));
+  game.boat.state.sail = 0;
+  const people: Array<{ t: number; side: number; pose: 'line' | 'basket'; face: number }> = [
+    { t: j.len - 5, side: 0.8, pose: 'line', face: Math.atan2(px, -pz) },
+    { t: 6, side: -0.5, pose: 'basket', face: Math.atan2(-j.dx, j.dz) },
+  ];
+  for (const [i, p] of people.entries()) {
+    const g = buildPerson(p.pose, i % 2 ? 'roofRed' : 'deepWater', i);
+    const [x, z] = at(p.t, p.side);
+    g.position.set(x, j.deckY + 0.13, z);
+    g.rotation.y = -p.face;
+    game.scene.add(g);
+  }
+  // Camera: 40 m out and 18 m to the side, 1.8 m above the water, looking at the jetty's middle.
+  const [cx, cz] = at(j.len + 40, 18);
+  const [tx, tz] = at(j.len * 0.35, 2);
+  if (preset.camera.kind === 'chase') preset.camera = { kind: 'fixed', position: { x: cx, y: 1.8, z: cz }, target: { x: tx, y: 3, z: tz }, fov: 50 };
+  preset.boat = { x: bx, z: bz, headingDeg: 0, sail: 0 };
 }

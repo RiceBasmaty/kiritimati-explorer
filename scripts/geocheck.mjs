@@ -21,7 +21,9 @@ import { chromium } from 'playwright';
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')));
 const width = Number(args.width ?? 1600);
 const height = Number(args.height ?? 1000);
-const places = JSON.parse(await readFile(new URL('../src/data/places.json', import.meta.url), 'utf8')).places.filter((p) => p.geo);
+const placesDoc = JSON.parse(await readFile(new URL('../src/data/places.json', import.meta.url), 'utf8'));
+const stretch = placesDoc.world.stretch;
+const places = placesDoc.places.filter((p) => p.geo);
 const ids = args.only ? args.only.split(',') : places.map((p) => p.id);
 const outDir = new URL('../shots/geocheck/', import.meta.url);
 await mkdir(outDir, { recursive: true });
@@ -48,7 +50,8 @@ for (const id of ids) {
   const cam = await page.evaluate(() => window.__shotReady.camera);
   const h = cam.position.y - cam.target.y;
   const k = height / 2 / (h * Math.tan(((cam.fov ?? 50) * Math.PI) / 360));
-  const [ox, oz] = place.gamePos;
+  // World position of the place anchor: the approved layout × the world stretch (places.json).
+  const ox = place.gamePos[0] * stretch, oz = place.gamePos[1] * stretch;
   const toPath = (rings) =>
     rings
       .map((r) => {

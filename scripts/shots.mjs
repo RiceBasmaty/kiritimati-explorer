@@ -44,7 +44,7 @@ const server = await createServer({ server: { port: 5199, strictPort: false }, l
 await server.listen();
 const url = server.resolvedUrls?.local[0] ?? 'http://localhost:5199/';
 
-const launchOpts = { args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'] };
+const launchOpts = { args: ['--enable-precise-memory-info', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'] };
 // Cloud dev containers ship a pre-installed browser here.
 if (existsSync('/opt/pw-browsers/chromium')) launchOpts.executablePath = '/opt/pw-browsers/chromium';
 let browser;
@@ -69,10 +69,21 @@ for (const name of presets) {
   } catch {
     errors.push('timed out waiting for the shot to settle');
   }
-  const stats = await page.evaluate(() => window.__shotReady ?? null);
+  const stats = await page.evaluate(() => {
+    if (!window.__shotReady) return null;
+    // Bytes fetched by the page: world data (public/world) and everything else (code, flags, fonts).
+    let world = 0, other = 0;
+    for (const e of performance.getEntriesByType('resource')) {
+      const b = e.encodedBodySize || e.transferSize || 0;
+      if (e.name.includes('/world/')) world += b;
+      else other += b;
+    }
+    const heap = performance.memory ? performance.memory.usedJSHeapSize : null;
+    return { ...window.__shotReady, worldBytes: world, otherBytes: other, heapMB: heap ? Math.round(heap / 1048576) : null };
+  });
   await page.screenshot({ path: new URL(`${name}.png`, outDir).pathname });
   report.push({ name, ...stats, errors, seconds: Math.round((Date.now() - started) / 1000) });
-  console.log(`${name.padEnd(22)} ${stats ? `${stats.frameMs.toFixed(1).padStart(7)} ms  ${String(stats.drawCalls).padStart(4)} calls  ${stats.triangles.toLocaleString().padStart(9)} tris` : 'FAILED'}${errors.length ? `  errors: ${errors.join(' | ')}` : ''}`);
+  console.log(`${name.padEnd(22)} ${stats ? `${stats.frameMs.toFixed(1).padStart(7)} ms  ${String(stats.drawCalls).padStart(4)} calls  ${stats.triangles.toLocaleString().padStart(9)} tris  world ${(stats.worldBytes / 1048576).toFixed(2)} MB  heap ${stats.heapMB} MB` : 'FAILED'}${errors.length ? `  errors: ${errors.join(' | ')}` : ''}`);
   await page.close();
 }
 await writeFile(new URL('report.json', outDir), JSON.stringify({ quality, width, height, report }, null, 2));

@@ -547,7 +547,8 @@
         ],
         "lagoon": "hull",
         "beachWidth": 8,
-        "hullRatio": 0.3
+        "hullRatio": 0.3,
+        "buildings": true
       },
       "world": {
         "farScale": 1.0,
