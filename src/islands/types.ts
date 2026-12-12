@@ -1,0 +1,54 @@
+/**
+ * Contract between the world and an island module.
+ *
+ * An island module builds its scene around the local origin; the loader places
+ * it at the place's `gamePos`. Everything an island needs comes from
+ * `places.json` plus its own module, so adding a place never touches engine code.
+ */
+import type * as THREE from 'three';
+import type { Place } from '../data/places';
+import type { Collider } from '../world/colliders';
+
+export interface SpawnPoint {
+  /** World-space position and heading (radians, 0 = north, clockwise). */
+  x: number;
+  z: number;
+  heading: number;
+}
+
+export interface Region {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface IslandInstance {
+  /** Root object, positioned in world space by the island itself. */
+  readonly group: THREE.Object3D;
+  /** World-space colliders for the boat (and later the player). */
+  readonly colliders: readonly Collider[];
+  /** Turquoise lagoon tints for the ocean shader (world space). */
+  readonly shallows: readonly Region[];
+  /** Calm-water zones where swell is damped (harbours, lagoons). */
+  readonly sheltered: readonly Region[];
+  /** Where a boat starts or returns to (harbour mouth). */
+  readonly spawn?: SpawnPoint;
+  /** Per-frame animation hook (flags, people, smoke…). Optional. */
+  update?(dt: number, time: number): void;
+  dispose(): void;
+}
+
+export interface IslandBuildContext {
+  place: Place;
+  /** World origin of this place: `place.gamePos`. */
+  originX: number;
+  originZ: number;
+  heightAt: (x: number, z: number) => number;
+}
+
+export type IslandBuilder = (ctx: IslandBuildContext) => IslandInstance | Promise<IslandInstance>;
+
+/** Shape of every lazily imported island module (`src/islands/<id>.ts`). */
+export interface IslandModule {
+  build: IslandBuilder;
+}
