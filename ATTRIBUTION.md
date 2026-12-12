@@ -29,27 +29,25 @@ compressed toward the edge) and rescaled (`islandScale`); rasterised to height
 and land-class grids; building heights from tags, else levels × 3.2 m, else a
 default per building type. See `tools/geo/build.py`.
 
-## Licence questions to settle before commercial release
+## Licence obligations (free, non-commercial, open game)
 
-These are flagged, not resolved. Get advice before selling the game.
+Pacific Passage is free and open to everyone, which keeps this simple. What
+still applies to any public release, paid or not:
 
-1. **ODbL share-alike (the main one).** The baked `public/world/*.bin`,
-   `public/world/chart.json` and `tools/geo/reference/*.json` are *derived
-   databases* of OpenStreetMap. If they are publicly used (shipping the game
-   counts), ODbL §4.4 requires offering the derived database, or the means to
-   recreate it, under the ODbL. This repository already contains the pipeline
-   and its parameters (`src/data/places.json`), which is likely sufficient, but
-   confirm. The game itself is a *produced work* and can be under any licence;
-   the attribution above must remain visible.
-2. **Copernicus DEM.** Free for commercial use with the attribution above. The
-   licence forbids implying ESA/EU endorsement. Confirm the current licence
-   text at release time.
-3. **ESA WorldCover (CC BY 4.0).** Commercial use allowed with attribution.
-4. **Landmark designs.** The Opera House, Harbour Bridge, Sydney Tower and Luna
-   Park are hand-modelled stylised interpretations. Some landmark owners assert
-   rights over commercial depictions (the Sydney Opera House Trust has image
-   use guidelines; Luna Park's face and name are trademarks, so the game's
-   gateway is generic, with no face and no lettering). Check before using any
-   landmark in marketing or store art.
-5. **Flags** (planned for the passport phase) need their own sources and
-   licences listed in `CREDITS.md`.
+1. **Attribution must stay visible.** "© OpenStreetMap contributors" (ODbL),
+   the Copernicus DEM notice and ESA WorldCover credit are shown on the
+   in-game Credits screen and on the chart. Keep them there.
+2. **ODbL share-alike for the baked data.** `public/world/*.bin`,
+   `public/world/chart.json` and `tools/geo/reference/*.json` are derived
+   databases of OpenStreetMap and stay under the ODbL. Publishing this
+   repository (data plus the pipeline that rebuilds it) satisfies this. The
+   game's code can keep its own licence.
+3. **Copernicus DEM:** free use with the attribution above; don't imply
+   ESA/EU endorsement.
+4. **Landmarks.** The Opera House, Bridge, Sydney Tower and the fairground
+   gateway are stylised interpretations made in code. In-game use is fine for
+   a free game; if you ever use them in promotional art, check the Sydney
+   Opera House Trust's image guidelines. The gateway deliberately has no face
+   or lettering (Luna Park's are trademarks).
+5. **Flags** (passport phase) will need their own sources listed in
+   `CREDITS.md`.
