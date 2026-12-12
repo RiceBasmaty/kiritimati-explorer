@@ -39,7 +39,7 @@ export class PostFX {
     this.bloom = new BloomEffect({ luminanceThreshold: 1.25, luminanceSmoothing: 0.3, intensity: 0.85, mipmapBlur: true, radius: 0.7 });
     this.toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
     this.lut = new LUT3DEffect(createGradingLut());
-    this.vignette = new VignetteEffect({ offset: 0.32, darkness: 0.42 });
+    this.vignette = new VignetteEffect({ offset: 0.4, darkness: 0.28 });
     this.setQuality(quality);
   }
 

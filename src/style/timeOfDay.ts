@@ -50,6 +50,32 @@ export const GOLDEN_HOUR: TimeOfDay = {
   cloudCover: 0.45,
 };
 
+/**
+ * Bright, warm afternoon: the default look (cosy, high-key, lavender shadows;
+ * see docs/AUDIT-AND-PLAN.md §3.5). Sun in the north-west, as in the southern
+ * hemisphere in the afternoon.
+ */
+export const AFTERNOON: TimeOfDay = {
+  name: 'afternoon',
+  sunElevationDeg: 36,
+  sunAzimuthDeg: 305,
+  sunColor: 'sun',
+  sunIntensity: 2.3,
+  hemiSky: 'skyTop',
+  hemiGround: 'sand',
+  hemiIntensity: 1.9,
+  skyTop: 'skyTop',
+  skyHorizon: 'skyHorizon',
+  fogNear: 900,
+  fogFar: 9000,
+  shadowTint: 'shadowTint',
+  shadowTintStrength: 0.55,
+  rimStrength: 0.25,
+  cloudCover: 0.35,
+};
+
+export const PRESETS: readonly TimeOfDay[] = [AFTERNOON, GOLDEN_HOUR];
+
 /** Unit vector pointing from the scene toward the sun. */
 export function sunDirection(tod: TimeOfDay, out = new THREE.Vector3()): THREE.Vector3 {
   const el = tod.sunElevationDeg * DEG;

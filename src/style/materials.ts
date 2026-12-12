@@ -24,13 +24,14 @@ export const globalUniforms = {
 };
 
 function rampTexture(): THREE.DataTexture {
-  // Four bands: core shadow, terminator, lit, highlight.
-  const bands = [108, 162, 222, 255];
+  // Soft ramp (cosy, not hard toon): light core shadow, gentle terminator.
+  // Linear filtering blends the four samples into soft steps.
+  const bands = [150, 192, 236, 255];
   const data = new Uint8Array(bands.length * 4);
   bands.forEach((v, i) => data.set([v, v, v, 255], i * 4));
   const tex = new THREE.DataTexture(data, bands.length, 1, THREE.RGBAFormat);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;

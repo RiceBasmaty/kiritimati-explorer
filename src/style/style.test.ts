@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_GRADE, grade } from './grading';
 import { PALETTE, TOKENS } from './palette';
-import { GOLDEN_HOUR, sunDirection } from './timeOfDay';
+import { GOLDEN_HOUR, PRESETS, sunDirection } from './timeOfDay';
 import { radialHeight, radialRadius } from '../kit/terrain';
 import { signedDistance } from '../kit/land';
 
@@ -13,8 +13,10 @@ describe('palette', () => {
   });
 
   it('time-of-day presets only reference palette tokens', () => {
-    for (const key of ['sunColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'shadowTint'] as const) {
-      expect(TOKENS).toContain(GOLDEN_HOUR[key]);
+    for (const tod of PRESETS) {
+      for (const key of ['sunColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'shadowTint'] as const) {
+        expect(TOKENS, `${tod.name}.${key}`).toContain(tod[key]);
+      }
     }
   });
 

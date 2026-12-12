@@ -13,7 +13,7 @@ import { Lighting } from '../render/Lighting';
 import { PostFX } from '../render/PostFX';
 import { DetailCuller } from '../render/DetailCuller';
 import { globalUniforms } from '../style/materials';
-import { GOLDEN_HOUR, type TimeOfDay } from '../style/timeOfDay';
+import { AFTERNOON, type TimeOfDay } from '../style/timeOfDay';
 import { DebugPanel } from '../ui/DebugPanel';
 import { Hud } from '../ui/Hud';
 import { TitleScreen } from '../ui/TitleScreen';
@@ -64,7 +64,7 @@ export class Game {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly quality: AdaptiveQuality;
-  readonly timeOfDay: TimeOfDay = GOLDEN_HOUR;
+  readonly timeOfDay: TimeOfDay = AFTERNOON;
 
   readonly sky: Sky;
   readonly lighting: Lighting;

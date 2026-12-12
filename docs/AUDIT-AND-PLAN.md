@@ -170,9 +170,8 @@ src/buildings/
 - **LOD chain:** near = real window insets and verandas; mid = merged
   vertex-colour facade; far = massing block. Optional impostors for skylines.
   This also fixes the moiré.
-- **Allow a tiny facade atlas** (one 512 px palette/motif texture, world-space
-  UVs). This bends the "no textures" rule. It's the cheapest way to get
-  convincing windows at mid distance.
+- **No textures:** windows and doors are flat-colour insets and blocks,
+  with colour and silhouette doing the work (see §3.5).
 - **Mesh in a Web Worker** and transfer buffers; instance repeated modules
   (tanks, AC units, palms).
 - **Reference discipline:** each archetype has a reference board (Wikimedia
@@ -202,12 +201,33 @@ passport stamps, photo objectives. Out of scope: interiors, combat, police.
 
 ---
 
+### 3.5 Art direction: cosy, light, colourful (approved direction)
+
+References: Caravan SandWitch (main), Dredge, a low-poly rally game in autumn
+fields, a stylised river scene. The target is **mood over detail**: nice
+colours, good light, cosiness. It is not high geometric fidelity.
+
+| Pillar | What it means in the engine |
+|---|---|
+| **High-key pastel palette** | Cream sand and whitewash, mint-turquoise shallows, soft sky blue, coral/red accent plants, sunny yellow and teal props. Shadows are lavender-blue and never black. |
+| **Soft shading, not hard toon** | A smooth terminator with one soft step. Large surfaces carry a gentle vertical gradient (darker at the base, lighter at the top) instead of per-face noise. |
+| **Smooth, readable water** | No faceted plates. A broad shallow → deep gradient, crisp white foam bands at shores and around anything in the water, sparse stylised ripple lines and sparkles. |
+| **Aerial perspective** | Distance fades strongly into the pale horizon colour. Far islands are flat, pale silhouettes (as in Dredge and SandWitch). |
+| **Chunky, simple shapes** | Bevelled, rounded silhouettes, few parts, big readable masses. Buildings are simple volumes with dark window *blocks*, overhangs, verandas and colour; no texture atlas. |
+| **Accent vegetation** | Dense colour clumps (coral grasses, yellow/orange crowns, blue flower dots) that sway. Colour does the work, not leaf count. |
+| **Warm light sources** | Lanterns, lighthouse beams and window glow at dusk; one hero sun with long soft shadows. |
+| **Browser-first** | Free browser game: fast first load, no installs, runs on integrated laptop GPUs. The look should come from palette, lighting and shaders, not polygons or textures. |
+
+This replaces decision 2 in §5: **no facade texture atlas.** Windows are
+flat-colour insets, which fits the references better and costs nothing.
+
 ## 4. Development plan
 
 Each phase ends with measurable exit criteria and a screenshot review.
 
 | # | Phase | Main work | Exit criteria |
 |---|---|---|---|
+| 0a | **Look-dev pass** | Palette, softer shading, smooth water, haze, daylight preset, grading toward the references (§3.5) | Side-by-side shots vs references approved |
 | 0 | **Foundations** | Merge to `main`; GitHub Actions (typecheck, test, build, shots smoke); world data to R2 or LFS; Web Worker meshing; pacing telemetry ("seconds since last event") in the debug panel | CI green; no frame > 50 ms while tiles stream |
 | 1 | **Pacing & sailing feel** | Interest field replaces shore field; coastal-run camera; Passage mode with voyage clock and 10–15 encounter types; honest knots; gust/swell speed boosts; shorter Sydney exit (spawn near Bradleys Head or a tow option) | Simulated route: every leg 6–12 min, no gap > 90 s, total ≈ 90 min; playtest says "not boring" |
 | 2 | **True chart** | Real-projection chart, regional coastlines, warp-plotted boat, insets, backdrop neighbour islands, sighting log | Chart overlays Natural Earth within tolerance (`geocheck`) |
@@ -224,7 +244,7 @@ biggest (≈ 4–6 weeks together); each extra island pack is ≈ 1–2 weeks.
 
 1. Passage mode (voyage clock + encounters) instead of a pure continuous
    time-lapse over open sea?
-2. Allow one small facade texture atlas for buildings?
+2. ~~Facade texture atlas~~: dropped, flat-colour windows (see §3.5).
 3. Funafuti as the first full vertical slice, with a quick Sydney
    building fix before it?
 4. Network access for the pipeline: OSM extracts (`download.geofabrik.de`)

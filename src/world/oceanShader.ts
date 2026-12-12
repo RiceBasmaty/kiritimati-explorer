@@ -105,14 +105,14 @@ void main() {
   if (facet.y < 0.0) facet = -facet;
   vec3 V = normalize(cameraPosition - vWorldPos);
   float camDist = length(cameraPosition - vWorldPos);
-  // Close to the camera the grid's facets are metres wide and read as flat plates:
-  // fade to the smooth wave normal there, keeping the faceted look at range.
-  facet = normalize(mix(normalize(vSmoothNormal), facet, smoothstep(14.0, 48.0, camDist)));
+  // Soft, readable water (cosy look): mostly the smooth wave normal, with only a
+  // hint of the grid's facets at range so the swell still reads.
+  facet = normalize(mix(normalize(vSmoothNormal), facet, 0.22 * smoothstep(30.0, 400.0, camDist)));
 
   // --- Depth-based colour
   float bed = seabedHeight(vWorldPos.xz);
   float depth = max(vWorldPos.y - bed, 0.0);
-  float shallow = 1.0 - smoothstep(0.4, 7.0, depth);
+  float shallow = 1.0 - smoothstep(0.4, 11.0, depth);
   vec3 col = mix(uDeep, uShallow, shallow);
   col = mix(col, uSand * 1.05, (1.0 - smoothstep(0.0, 1.1, depth)) * 0.55); // sandy see-through edge
   float crest = vWorldPos.y / max(uAmpTotal, 0.001);
@@ -122,8 +122,16 @@ void main() {
   float diffuse = clamp(dot(facet, uSunDir), 0.0, 1.0);
   float shadow = getShadowMask();
   float lightAmt = diffuse * shadow;
-  col *= 0.72 + 0.4 * lightAmt;
+  col *= 0.86 + 0.22 * lightAmt;
   col = mix(col * uShadowTint * 1.6, col, 0.55 + 0.45 * shadow);
+
+  // --- Stylised ripple lines: short, sparse thin contours of slow noise, broken up by a
+  // second mask so only a few dashes show near the camera (Dredge/SandWitch style).
+  vec2 rp = vWorldPos.xz * vec2(0.16, 0.34) + uTime * vec2(0.05, 0.09);
+  float rn = vnoise(rp);
+  float mask = smoothstep(0.62, 0.8, vnoise(vWorldPos.xz * 0.05 - uTime * 0.03));
+  float ripple = (1.0 - smoothstep(0.0, 0.035, abs(rn - 0.5))) * mask * (1.0 - smoothstep(15.0, 90.0, camDist));
+  col = mix(col, uFoam, ripple * 0.45 * (0.4 + 0.6 * shadow));
 
   // --- Fresnel sky reflection (subtle; strong values smear in top-down views)
   float fres = pow(1.0 - clamp(dot(facet, V), 0.0, 1.0), 5.0);
@@ -150,7 +158,7 @@ void main() {
   col = mix(col, uFoam * (1.1 + 0.4 * shadow), foam);
 
   // --- Horizon haze toward the sky colour, ahead of the fog (metres; scaled with the fog, see timeOfDay)
-  col = mix(col, uSky, smoothstep(2500.0, 7000.0, camDist) * 0.35);
+  col = mix(col, uSky, smoothstep(1200.0, 7000.0, camDist) * 0.55);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>

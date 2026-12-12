@@ -16,7 +16,7 @@ export interface GradeOptions {
   highlightWarmth: number;
 }
 
-export const DEFAULT_GRADE: GradeOptions = { contrast: 1.08, saturation: 1.1, lift: 0.035, shadowTint: 0.07, highlightWarmth: 0.05 };
+export const DEFAULT_GRADE: GradeOptions = { contrast: 0.98, saturation: 1.12, lift: 0.05, shadowTint: 0.09, highlightWarmth: 0.06 };
 
 /** Grade one sRGB colour (0–1). Exported for tests. */
 export function grade(r: number, g: number, b: number, o: GradeOptions = DEFAULT_GRADE): [number, number, number] {
