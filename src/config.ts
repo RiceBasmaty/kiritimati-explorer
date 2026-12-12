@@ -1,0 +1,109 @@
+/**
+ * Every gameplay tunable in one place. Tweak feel here, not inside systems.
+ * Units: world units ≈ metres, seconds, radians unless the name says _DEG.
+ */
+import { DEG } from './core/math';
+
+export const SIM = {
+  /** Physics rate. 60 Hz is plenty for arcade sailing; rendering interpolates. */
+  STEP_SECONDS: 1 / 60,
+} as const;
+
+export const WIND = {
+  /**
+   * Trade winds blow east → west, angled toward the equator: from the south-east
+   * in the southern hemisphere, from the north-east in the northern. Bearings are
+   * meteorological "from" directions (90° = from the east).
+   */
+  SOUTH_FROM_DEG: 115,
+  NORTH_FROM_DEG: 68,
+  /** Game-world z of the equator (between Tuvalu and Tarawa) and blend half-width. */
+  EQUATOR_Z: -2760,
+  EQUATOR_BLEND: 350,
+  /** Slow drift of the wind direction around the base, ± degrees. */
+  VARIATION_DEG: 18,
+  /** Seconds for one cycle of direction drift (roughly). */
+  VARIATION_PERIOD_S: 75,
+  /** Normalised wind strength: 1 is a steady trade wind. */
+  BASE_STRENGTH: 1,
+  /** Gust amplitude added to strength. */
+  GUST_AMPLITUDE: 0.18,
+  GUST_PERIOD_S: 9,
+  /** Distance over which the wind direction varies spatially (world units). */
+  SPATIAL_SCALE: 1800,
+} as const;
+
+export const BOAT = {
+  /** Forward speed at full sail, optimal angle, wind strength 1 (u/s). */
+  MAX_SPEED: 16,
+  /** What we call "cruise": the reference speed for route-length checks. */
+  CRUISE_SPEED: 12,
+  /** How quickly forward speed approaches its target, per second. Lower = more inertia. */
+  ACCEL_RATE: 0.42,
+  DECEL_RATE: 0.22,
+  /** Sideways velocity decay (the keel). High = grips like a car, low = drifts. */
+  LATERAL_DAMPING: 3.2,
+  /** Sideways push from the wind (leeway), as a fraction of sail force. */
+  LEEWAY: 0.06,
+  /** Max yaw rate at speed (rad/s) and the fraction still available at rest. */
+  MAX_TURN_RATE: 0.9,
+  TURN_AT_REST: 0.4,
+  /** Speed at which rudder reaches full authority. */
+  TURN_FULL_AUTHORITY_SPEED: 6,
+  /** How fast the yaw rate follows the rudder (1/s): the boat's rotational inertia. */
+  YAW_RESPONSE: 3.2,
+  /** Forward speed lost per second per rad/s of yaw: turning costs momentum. */
+  TURN_DRAG: 0.22,
+  /** Sail raise/lower rate when holding W/S (fraction per second). */
+  SAIL_RATE: 0.7,
+  /** Hull collision radius. */
+  RADIUS: 2.4,
+  /** Fraction of normal velocity kept after hitting land (0 = dead stop). */
+  RESTITUTION: 0.15,
+  /**
+   * Sail efficiency polar: [true-wind angle in degrees, efficiency 0–1].
+   * 0° = bow straight into the wind (in irons), 180° = running downwind.
+   */
+  POLAR: [
+    [0, 0],
+    [28, 0.04],
+    [40, 0.45],
+    [55, 0.8],
+    [75, 0.97],
+    [100, 1],
+    [130, 0.95],
+    [160, 0.8],
+    [180, 0.72],
+  ] as ReadonlyArray<readonly [number, number]>,
+  /** Visual tuning (no gameplay effect). */
+  HEEL_MAX: 14 * DEG,
+  /** Display: u/s → knots. A cartoon scale so speeds read like a small boat. */
+  KNOTS_PER_UNIT: 0.55,
+} as const;
+
+export const CAMERA = {
+  FOV: 55,
+  DISTANCE: 24,
+  MIN_DISTANCE: 12,
+  MAX_DISTANCE: 60,
+  HEIGHT_RATIO: 0.38,
+  /** How quickly the camera swings behind the boat (1/s). */
+  YAW_FOLLOW: 2.2,
+  POSITION_FOLLOW: 6,
+  /** Look ahead along velocity (seconds of travel). */
+  LOOK_AHEAD_S: 0.5,
+  /** Seconds after a mouse drag before the camera recentres behind the boat. */
+  RECENTER_DELAY_S: 2.5,
+} as const;
+
+export const WORLD = {
+  /** Fog distances. The ocean mesh must extend past FOG_FAR. */
+  FOG_NEAR: 160,
+  FOG_FAR: 760,
+  OCEAN_SIZE: 1700,
+  /** Islands load inside this distance and unload beyond UNLOAD. */
+  ISLAND_LOAD_RADIUS: 950,
+  ISLAND_UNLOAD_RADIUS: 1250,
+  /** Swell is damped in sheltered water near land (multiplier). */
+  SHELTERED_SWELL: 0.35,
+} as const;
