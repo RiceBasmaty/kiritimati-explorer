@@ -43,6 +43,54 @@ AU_INLAND_KM = 120.0             # depth of the backdrop strip behind the coast 
 GBR_BOX = (142.5, -24.5, 153.5, -10.6)  # reserved for a later reef side zone: report its game scale
 
 
+def write_land_radius(radius: dict) -> None:
+    """places.json world.landRadiusM: inside it the game is exactly 1:1 (whole zone, or the port zone)."""
+    data = json.loads(PLACES.read_text())
+    for p in data["places"]:
+        p["world"]["landRadiusM"] = int(round(radius[p["id"]] / 100) * 100)
+    PLACES.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+SHORE_CELL = 500.0     # shore-distance field resolution (game metres); time-lapse only needs it beyond ~0.5 km
+
+
+def write_shore(land, fl) -> None:
+    """Distance from every point of the world to the nearest land (game metres), for the continuous time-lapse.
+    Rasterised at 125 m, measured exactly on that raster, stored every 500 m as uint8 × 100 m up to 25.5 km (gzip PPW1)."""
+    import gzip, struct
+    import rasterio.features
+    from rasterio.transform import Affine
+    from scipy.ndimage import distance_transform_edt
+    fine = SHORE_CELL / 4
+    x0, z0 = fl.x0, fl.z0
+    w = int((fl.nx - 1) * fl.step / fine) + 1
+    h = int((fl.nz - 1) * fl.step / fine) + 1
+    mask = rasterio.features.rasterize([(g, 1) for g in shapely.get_parts(land) if not g.is_empty], out_shape=(h, w),
+                                       transform=Affine(fine, 0, x0 - fine / 2, 0, fine, z0 - fine / 2), dtype=np.uint8)
+    d = distance_transform_edt(mask == 0) * fine
+    d = d[::4, ::4]
+    # uint8 × 100 m, clipped at 25.5 km: the time-lapse curve saturates well before that
+    q = np.clip(np.round(d / 100.0), 0, 255).astype(np.uint8)
+    header = {"format": 2, "kind": "shore", "x0": x0, "z0": z0, "cell": SHORE_CELL, "w": int(q.shape[1]), "h": int(q.shape[0]), "quantum": 100.0, "maxM": 25500.0}
+    hb = json.dumps(header, separators=(",", ":")).encode()
+    hb += b" " * (-(len(hb) + 8) % 4)
+    data = b"PPW1" + struct.pack("<I", len(hb)) + hb + q.tobytes()
+    (ROOT / "public" / "world" / "shore.ppz").write_bytes(gzip.compress(data, 9, mtime=0))
+    print(f"  shore field {q.shape[1]}x{q.shape[0]} @ {SHORE_CELL:.0f} m", flush=True)
+
+
+def write_backdrop(band, coast) -> None:
+    """Australian east coast backdrop in game metres: land band polygons and the coastline (for beaches/cliffs)."""
+    import gzip
+    band = shapely.simplify(band, 60.0)
+    rings = [[round(v) for v in np.asarray(r.coords)[:-1].ravel()] for q in shapely.get_parts(band) if q.geom_type == "Polygon" for r in [q.exterior, *q.interiors]]
+    holes = [0 if i == 0 else 1 for q in shapely.get_parts(band) if q.geom_type == "Polygon" for i in range(1 + len(q.interiors))]
+    lines = [[round(v) for v in np.asarray(l.coords).ravel()] for l in shapely.get_parts(shapely.simplify(coast, 40.0)) if l.geom_type == "LineString"]
+    doc = {"format": 2, "kind": "backdrop", "rings": rings, "hole": holes, "coast": lines}
+    (ROOT / "public" / "world" / "backdrop.ppz").write_bytes(gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), 9, mtime=0))
+    print(f"  backdrop: {len(rings)} rings, {sum(len(r) for r in rings) // 2} points; coast {sum(len(l) for l in lines) // 2} points", flush=True)
+
+
 def footprint(z: Zone, p: Place) -> tuple[shapely.Geometry, shapely.Geometry]:
     """(land, land + reef + lagoon) in local real metres."""
     land_ll, reef_ll, *_rest = collect_layers(p)
@@ -177,7 +225,7 @@ def main() -> int:
         rows.append({"id": zn.id, "name": raw["name"], "realExt": ((rb[2] - rb[0]) / 1e3, (rb[3] - rb[1]) / 1e3),
                      "gameExt": ((gb[2] - gb[0]) / 1e3, (gb[3] - gb[1]) / 1e3), "realLand": land_real_km2,
                      "gameLand": land_game.area / 1e6, "farScale": zn.far_scale,
-                     "landRadius": float(max(math.hypot(x - zn.gx, z_ - zn.gz) for x, z_ in shapely.get_coordinates(game_fp[zn.id]))),
+                     "landRadius": zn.port.r1 if zn.port is not None else float(max(math.hypot(x - zn.gx, z_ - zn.gz) for x, z_ in shapely.get_coordinates(game_fp[zn.id]))),
                      "nearest": min(((d, b if a == zn.id else a) for d, a, b in gaps if zn.id in (a, b)))})
     by = {r["id"]: r for r in rows}
     ranking_ok = all(by[a]["gameLand"] > by[b]["gameLand"] for a, b in zip(RANKING, RANKING[1:]))
@@ -205,6 +253,10 @@ def main() -> int:
     print("\n".join(lines))
     SHOTS.mkdir(parents=True, exist_ok=True)
     json.dump({"landRadius": {r["id"]: round(r["landRadius"]) for r in rows}}, open(SHOTS / "layout-meta.json", "w"))
+    write_land_radius({r["id"]: r["landRadius"] for r in rows})
+    land_all = shapely.union_all([to_game(z, lands[z.id]) for z in zones] + [band_g])
+    write_shore(land_all, fl)
+    write_backdrop(band_g, coast_g)
 
     # 6. pictures
     SHOTS.mkdir(parents=True, exist_ok=True)

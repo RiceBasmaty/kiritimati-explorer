@@ -45,17 +45,41 @@ export interface Place {
   architecture: readonly string[];
   facts: readonly Fact[];
   stamp: Stamp;
-  /**
-   * Game units per real metre inside the walkable zone (the island's own
-   * scale, independent of the compressed world map). Atolls are scaled up a
-   * lot relative to the map; large islands much less, with a lens beyond the
-   * walkable zone (see tools/geo).
-   */
-  islandScale?: number;
-  /** [lonMin, latMin, lonMax, latMax] (0–360) of the full-detail area. */
+  /** World position in game metres: `gamePos × world.stretch` (the warp anchor of this place). */
+  pos: readonly [number, number];
+  /** World layout and pacing (see tools/geo/warp.py and src/world/timeLapse.ts). */
+  world: PlaceWorld;
+  /** [lonMin, latMin, lonMax, latMax] (0–360) of the full-detail (4 m tiles) area. */
   walkableZone?: readonly [number, number, number, number];
   /** Offline geodata pipeline settings (tools/geo/build.py). Opaque to the game. */
   geo?: Readonly<Record<string, unknown>> & { bbox: readonly [number, number, number, number] };
+}
+
+/** A circle where the time-lapse is capped (landmarks: 1×) or raised (a long quiet harbour stretch). */
+export interface SlowZone {
+  id: string;
+  lonLat: readonly [number, number];
+  radiusM: number;
+  /** Multiplier inside the zone. */
+  rate: number;
+  /** 'cap': at most `rate` (default); 'floor': at least `rate`. */
+  mode?: 'cap' | 'floor';
+  /** Width of the smooth edge outside the radius (default 300 m). */
+  edgeM?: number;
+}
+
+export interface PlaceWorld {
+  /** 1 = whole place at 1:1; < 1 = similarity beyond a 1:1 port zone (Grande Terre, Viti Levu). */
+  farScale: number;
+  /** Port zone radii [1:1 to, blend to, debt repaid by] in real metres (farScale < 1 only). */
+  portZoneM?: readonly [number, number, number];
+  /** Sydney: the 1:1 zone is this harbour ellipse instead of the land footprint. */
+  portZoneEllipse?: { center: readonly [number, number]; semiAxesM: readonly [number, number] };
+  /** Radius (game metres from the anchor) inside which the scale is exactly 1:1. Written by geo:layout. */
+  landRadiusM?: number;
+  /** Time-lapse curve near this place: 1× within `startM` of shore, then 1 + rate·(d − start)² (d in km). */
+  timeLapse: { startM: number; rate: number };
+  slowZones: readonly SlowZone[];
 }
 
 export const VERIFY_PREFIX = '// VERIFY';
@@ -69,6 +93,8 @@ export function validatePlaces(data: unknown): string[] {
 
   if (!isObject(data)) return ['root: expected an object'];
   if (data['version'] !== 1) err('root', `unsupported version ${String(data['version'])}`);
+  const w = data['world'];
+  if (!isObject(w) || typeof w['stretch'] !== 'number' || !(w['stretch'] > 0)) err('root.world', 'stretch must be a positive number');
   const places = data['places'];
   if (!Array.isArray(places) || places.length === 0) return [...errors, 'root.places: expected a non-empty array'];
 
@@ -117,15 +143,14 @@ export function validatePlaces(data: unknown): string[] {
     }
 
     const bbox4 = (v: unknown): v is number[] => Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === 'number' && Number.isFinite(n)) && v[0]! < v[2]! && v[1]! < v[3]!;
-    const scale = p['islandScale'];
     const walk = p['walkableZone'];
     const geo = p['geo'];
-    if (scale !== undefined && (typeof scale !== 'number' || !(scale > 0) || scale > 1)) err(where, 'islandScale must be a number in (0, 1] (game units per metre)');
     if (walk !== undefined && !bbox4(walk)) err(where, 'walkableZone must be [lonMin, latMin, lonMax, latMax] (0–360)');
+    validateWorld(p['world'], (msg) => err(where, msg));
     if (geo !== undefined) {
       if (!isObject(geo) || !bbox4(geo['bbox'])) err(where, 'geo.bbox must be [lonMin, latMin, lonMax, latMax] (0–360)');
       else {
-        if (scale === undefined || walk === undefined) err(where, 'geo requires islandScale and walkableZone');
+        if (walk === undefined) err(where, 'geo requires walkableZone');
         const b = geo['bbox'] as number[];
         if (bbox4(walk) && (walk[0]! < b[0]! || walk[1]! < b[1]! || walk[2]! > b[2]! || walk[3]! > b[3]!)) err(where, 'walkableZone must lie inside geo.bbox');
         if (typeof lon === 'number' && typeof lat === 'number' && (lon < b[0]! || lon > b[2]! || lat < b[1]! || lat > b[3]!)) err(where, 'lon360/lat (the anchor) must lie inside geo.bbox');
@@ -143,6 +168,32 @@ export function validatePlaces(data: unknown): string[] {
   return errors;
 }
 
+function validateWorld(w: unknown, err: (msg: string) => void): void {
+  if (!isObject(w)) return err('world must be an object');
+  const num = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isFinite(v) && v > min;
+  if (!num(w['farScale']) || (w['farScale'] as number) > 1) err('world.farScale must be in (0, 1]');
+  if ((w['farScale'] as number) < 1) {
+    const pz = w['portZoneM'];
+    if (!Array.isArray(pz) || pz.length !== 3 || !pz.every((v) => num(v)) || !((pz[0] as number) < (pz[1] as number) && (pz[1] as number) < (pz[2] as number))) err('world.portZoneM must be increasing [r1, r2, r3] metres when farScale < 1');
+  }
+  if (w['landRadiusM'] !== undefined && !num(w['landRadiusM'])) err('world.landRadiusM must be a positive number');
+  const tl = w['timeLapse'];
+  if (!isObject(tl) || !num(tl['startM'], -1) || !num(tl['rate'], -1)) err('world.timeLapse must be { startM ≥ 0, rate ≥ 0 }');
+  const sz = w['slowZones'];
+  if (!Array.isArray(sz)) return err('world.slowZones must be an array');
+  sz.forEach((z: unknown, i) => {
+    const at = `world.slowZones[${i}]`;
+    if (!isObject(z)) return err(`${at} must be an object`);
+    if (typeof z['id'] !== 'string') err(`${at}.id must be a string`);
+    const ll = z['lonLat'];
+    if (!Array.isArray(ll) || ll.length !== 2 || !ll.every((v) => typeof v === 'number')) err(`${at}.lonLat must be [lon360, lat]`);
+    if (!num(z['radiusM'])) err(`${at}.radiusM must be > 0`);
+    if (!num(z['rate'])) err(`${at}.rate must be > 0`);
+    if (z['mode'] !== undefined && z['mode'] !== 'cap' && z['mode'] !== 'floor') err(`${at}.mode must be 'cap' or 'floor'`);
+    if (z['edgeM'] !== undefined && !num(z['edgeM'])) err(`${at}.edgeM must be > 0`);
+  });
+}
+
 function parseFact(s: string): Fact {
   const needsVerification = s.startsWith(VERIFY_PREFIX);
   return { text: needsVerification ? s.slice(VERIFY_PREFIX.length).trim() : s, needsVerification };
@@ -152,11 +203,14 @@ function parseFact(s: string): Fact {
 export function parsePlaces(data: unknown): Place[] {
   const errors = validatePlaces(data);
   if (errors.length) throw new Error(`places.json is invalid:\n  - ${errors.join('\n  - ')}`);
-  const places = (data as { places: Array<Omit<Place, 'facts'> & { facts: string[] }> }).places;
-  return places.map((p) => Object.freeze({ ...p, facts: p.facts.map(parseFact) }));
+  const root = data as { world: { stretch: number }; places: Array<Omit<Place, 'facts' | 'pos'> & { facts: string[] }> };
+  const k = root.world.stretch;
+  return root.places.map((p) => Object.freeze({ ...p, pos: [p.gamePos[0] * k, p.gamePos[1] * k] as const, facts: p.facts.map(parseFact) }));
 }
 
 export const PLACES: readonly Place[] = Object.freeze(parsePlaces(raw));
+/** Game metres per approved `gamePos` unit. */
+export const WORLD_STRETCH: number = (raw as { world: { stretch: number } }).world.stretch;
 
 const byId = new Map(PLACES.map((p) => [p.id, p]));
 export function getPlace(id: string): Place {

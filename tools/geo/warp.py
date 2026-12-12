@@ -29,7 +29,7 @@ import shapely
 ROOT = Path(__file__).resolve().parents[2]
 PLACES = ROOT / "src" / "data" / "places.json"
 
-WORLD_STRETCH = 110.0      # game metres per approved gamePos unit (approved 100×; 110× is the smallest round value that keeps ≥ 12 km open sea, see LAYOUT.md)
+WORLD_STRETCH = float(json.loads(PLACES.read_text())["world"]["stretch"])  # game metres per approved gamePos unit (places.json)
 GRID_M = 2000.0            # ocean field resolution (game metres)
 ZONE_MARGIN_M = 3000.0  # exact local map continues this far past land/reef, rounding sharp corners so the free sea cannot fold
 DOMAIN_PAD_M = 160000.0    # grid extends this far beyond every zone and the Australian backdrop
@@ -169,6 +169,7 @@ class Field:
     nz: int
     lon: np.ndarray   # (nz, nx) float64
     lat: np.ndarray
+    zone_idx: np.ndarray | None = None  # (nz, nx) uint8: 0 free ocean, k+1 fixed to zone k's exact map
 
     def xs(self):
         return self.x0 + np.arange(self.nx) * self.step
@@ -197,8 +198,10 @@ def solve_field(zones: list[Zone], extra_bounds: tuple[float, float, float, floa
     nz = int(math.ceil((b[3] + DOMAIN_PAD_M - z0) / step)) + 1
     X, Z = np.meshgrid(x0 + np.arange(nx) * step, z0 + np.arange(nz) * step)
     lon = np.zeros(X.shape); lat = np.zeros(X.shape); fixed = np.zeros(X.shape, bool)
-    for zn in zones:
+    zone_idx = np.zeros(X.shape, np.uint8)
+    for k, zn in enumerate(zones):
         inside = shapely.contains_xy(zn.polygon, X, Z)
+        zone_idx[inside] = k + 1
         lo, la = zn.game_to_real(X[inside], Z[inside])
         lon[inside], lat[inside] = lo, la
         fixed |= inside
@@ -221,6 +224,7 @@ def solve_field(zones: list[Zone], extra_bounds: tuple[float, float, float, floa
     for arr in (lon, lat):
         flat = arr.ravel(); flat[f_idx] = lu.solve(-Qfc @ flat[c_idx]); arr[:] = flat.reshape(arr.shape)
     fl = Field(x0, z0, step, nx, nz, lon, lat)
+    fl.zone_idx = zone_idx
     print(f"  untangle rounds: {untangle(fl, fixed)}", flush=True)
     return fl
 
@@ -329,13 +333,14 @@ def write_bin(path: Path, fl: Field, zones: list[Zone], meta: dict) -> int:
             "port": None if z.port is None else [z.port.r1, z.port.r2, z.port.r3],
             "polygon": [[round(v) for v in np.asarray(r.coords).ravel()] for r in rings(shapely.simplify(z.polygon, POLY_TOL_M))],
         } for z in zones],
-        "arrays": {"residualLon": [0, r_lon.size], "residualLat": [r_lon.nbytes, r_lat.size]},
+        "arrays": {"residualLon": [0, r_lon.size], "residualLat": [r_lon.nbytes, r_lat.size],
+                   "zoneIndex": [r_lon.nbytes + r_lat.nbytes, int(fl.zone_idx.size)]},
         **meta,
     }
     hb = json.dumps(header, separators=(",", ":")).encode()
     hb += b" " * (-(len(hb) + 8) % 4)
     with open(path, "wb") as f:
-        f.write(b"PPW1"); f.write(struct.pack("<I", len(hb))); f.write(hb); f.write(r_lon.tobytes()); f.write(r_lat.tobytes())
+        f.write(b"PPW1"); f.write(struct.pack("<I", len(hb))); f.write(hb); f.write(r_lon.tobytes()); f.write(r_lat.tobytes()); f.write(fl.zone_idx.astype(np.uint8).tobytes())
     return path.stat().st_size
 
 

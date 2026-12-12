@@ -1,6 +1,10 @@
 {
-  "$comment": "Single source of truth for all places. Facts prefixed with '// VERIFY' are flagged for human fact-checking; the prefix is stripped at load time and listed in the dev console. gamePos is [x, z] in world units, where -z is north and +x is east. Order of this array is the intended route.",
+  "$comment": "Single source of truth for all places. Facts prefixed with '// VERIFY' are flagged for human fact-checking; the prefix is stripped at load time and listed in the dev console. gamePos is the approved layout [x, z] (×world.stretch = game metres), where -z is north and +x is east. Order of this array is the intended route.",
   "version": 1,
+  "world": {
+    "$comment": "gamePos is the approved route layout; the game world (metres) is gamePos × stretch. 100× was approved; 110× is the smallest round value keeping ≥ 12 km of open sea with the size ranking (tools/geo/LAYOUT.md).",
+    "stretch": 110
+  },
   "places": [
     {
       "id": "au",
@@ -16,7 +20,6 @@
         0
       ],
       "detail": "hero",
-      "islandScale": 0.12,
       "walkableZone": [
         151.2,
         -33.866,
@@ -48,15 +51,13 @@
           151.3,
           -33.795
         ],
-        "maxRadius": 480,
         "simplifyM": 2.5,
-        "verticalExaggeration": 1.3,
+        "verticalExaggeration": 1,
         "dem": "glo30",
         "demOpen": 5,
-        "dropWidth": 7,
-        "beachWidth": 1.5,
-        "coastFade": 1.2,
-        "fineCell": 1.0,
+        "dropWidth": 40,
+        "beachWidth": 4,
+        "coastFade": 8,
         "buildings": true,
         "treePoints": true,
         "flora": "temperate",
@@ -90,7 +91,8 @@
             -33.8475,
             45
           ]
-        ]
+        ],
+        "chartTolerance": 15
       },
       "world": {
         "farScale": 1.0,
@@ -115,8 +117,10 @@
               151.2151,
               -33.8568
             ],
-            "radiusM": 900,
-            "maxRate": 1
+            "radiusM": 400,
+            "rate": 1,
+            "mode": "cap",
+            "edgeM": 300
           },
           {
             "id": "harbour-bridge",
@@ -124,8 +128,10 @@
               151.2107,
               -33.8523
             ],
-            "radiusM": 900,
-            "maxRate": 1
+            "radiusM": 400,
+            "rate": 1,
+            "mode": "cap",
+            "edgeM": 300
           },
           {
             "id": "fort-denison",
@@ -133,8 +139,10 @@
               151.2256,
               -33.8549
             ],
-            "radiusM": 700,
-            "maxRate": 1
+            "radiusM": 400,
+            "rate": 1,
+            "mode": "cap",
+            "edgeM": 300
           },
           {
             "id": "hornby-light",
@@ -142,8 +150,10 @@
               151.2878,
               -33.8338
             ],
-            "radiusM": 900,
-            "maxRate": 1
+            "radiusM": 400,
+            "rate": 1,
+            "mode": "cap",
+            "edgeM": 300
           },
           {
             "id": "circular-quay",
@@ -151,19 +161,24 @@
               151.2105,
               -33.8606
             ],
-            "radiusM": 600,
-            "maxRate": 1
+            "radiusM": 400,
+            "rate": 1,
+            "mode": "cap",
+            "edgeM": 300
           },
           {
-            "id": "inner-harbour",
+            "id": "harbour-stretch",
             "lonLat": [
-              151.236,
+              151.243,
               -33.846
             ],
-            "radiusM": 6500,
-            "maxRate": 2.0
+            "radiusM": 4200,
+            "rate": 3.5,
+            "mode": "floor",
+            "edgeM": 1200
           }
-        ]
+        ],
+        "landRadiusM": 9400
       }
     },
     {
@@ -180,7 +195,6 @@
         -320
       ],
       "detail": "harbour",
-      "islandScale": 0.018,
       "walkableZone": [
         167.94,
         -29.062,
@@ -212,17 +226,19 @@
           168.01,
           -28.99
         ],
-        "simplifyM": 10,
-        "verticalExaggeration": 2.5,
+        "simplifyM": 5,
+        "verticalExaggeration": 1,
         "dem": "glo30",
         "demOpen": 3,
-        "dropWidth": 14,
+        "dropWidth": 120,
         "landCover": true,
         "flora": "norfolk",
         "dock": [
           167.9565,
           -29.0573
-        ]
+        ],
+        "beachWidth": 4,
+        "coastFade": 6
       },
       "world": {
         "farScale": 1.0,
@@ -230,7 +246,8 @@
           "startM": 1000,
           "rate": 3.0
         },
-        "slowZones": []
+        "slowZones": [],
+        "landRadiusM": 10700
       }
     },
     {
@@ -247,7 +264,6 @@
         -850
       ],
       "detail": "harbour",
-      "islandScale": 0.004,
       "walkableZone": [
         166.41,
         -22.31,
@@ -280,49 +296,15 @@
           167.06,
           -19.5
         ],
-        "maxRadius": [
-          [
-            0,
-            420
-          ],
-          [
-            30,
-            270
-          ],
-          [
-            90,
-            280
-          ],
-          [
-            150,
-            300
-          ],
-          [
-            180,
-            320
-          ],
-          [
-            225,
-            430
-          ],
-          [
-            270,
-            560
-          ],
-          [
-            315,
-            650
-          ]
-        ],
         "simplifyM": 60,
-        "verticalExaggeration": 4,
+        "verticalExaggeration": 1,
         "dem": "glo90",
-        "dropWidth": 10,
-        "passWidth": 6,
-        "lagoonDepth": 3.5,
+        "dropWidth": 200,
+        "passWidth": 1500,
+        "lagoonDepth": 6,
         "landCover": true,
         "flora": "tropical",
-        "chartTolerance": 1.2,
+        "chartTolerance": 60,
         "dock": [
           166.44,
           -22.2725
@@ -359,7 +341,8 @@
           "startM": 1000,
           "rate": 3.0
         },
-        "slowZones": []
+        "slowZones": [],
+        "landRadiusM": 5500
       }
     },
     {
@@ -376,7 +359,6 @@
         -1350
       ],
       "detail": "harbour",
-      "islandScale": 0.01,
       "walkableZone": [
         168.29,
         -17.76,
@@ -409,33 +391,11 @@
           168.62,
           -17.4
         ],
-        "maxRadius": [
-          [
-            0,
-            280
-          ],
-          [
-            90,
-            280
-          ],
-          [
-            180,
-            280
-          ],
-          [
-            225,
-            230
-          ],
-          [
-            270,
-            280
-          ]
-        ],
-        "simplifyM": 25,
-        "verticalExaggeration": 3,
-        "dem": "glo90",
-        "dropWidth": 12,
-        "passWidth": 6,
+        "simplifyM": 15,
+        "verticalExaggeration": 1,
+        "dem": "glo30",
+        "dropWidth": 150,
+        "passWidth": 200,
         "landCover": true,
         "flora": "tropical",
         "dock": [
@@ -449,7 +409,8 @@
           "startM": 1000,
           "rate": 3.0
         },
-        "slowZones": []
+        "slowZones": [],
+        "landRadiusM": 35300
       }
     },
     {
@@ -466,7 +427,6 @@
         -1400
       ],
       "detail": "hero",
-      "islandScale": 0.006,
       "walkableZone": [
         178.4,
         -18.16,
@@ -501,15 +461,14 @@
           178.75,
           -17.25
         ],
-        "maxRadius": 400,
         "simplifyM": 50,
-        "verticalExaggeration": 4,
+        "verticalExaggeration": 1,
         "dem": "glo90",
-        "dropWidth": 10,
-        "passWidth": 8,
+        "dropWidth": 200,
+        "passWidth": 800,
         "landCover": true,
         "flora": "tropical",
-        "chartTolerance": 1.0,
+        "chartTolerance": 60,
         "dock": [
           178.4235,
           -18.13
@@ -526,7 +485,8 @@
           "startM": 1000,
           "rate": 3.0
         },
-        "slowZones": []
+        "slowZones": [],
+        "landRadiusM": 5500
       }
     },
     {
@@ -543,7 +503,6 @@
         -2150
       ],
       "detail": "harbour",
-      "islandScale": 0.016,
       "walkableZone": [
         179.18,
         -8.54,
@@ -576,18 +535,18 @@
           179.26,
           -8.39
         ],
-        "simplifyM": 6,
+        "simplifyM": 4,
         "terrain": "profile",
-        "dropWidth": 14,
-        "passWidth": 8,
-        "lagoonDepth": 3.2,
+        "dropWidth": 150,
+        "passWidth": 250,
+        "lagoonDepth": 5,
         "flora": "atoll",
         "dock": [
           179.1955,
           -8.5235
         ],
         "lagoon": "hull",
-        "beachWidth": 1.0,
+        "beachWidth": 8,
         "hullRatio": 0.3
       },
       "world": {
@@ -596,7 +555,8 @@
           "startM": 500,
           "rate": 6.0
         },
-        "slowZones": []
+        "slowZones": [],
+        "landRadiusM": 18700
       }
     },
     {
@@ -613,7 +573,6 @@
         -2850
       ],
       "detail": "harbour",
-      "islandScale": 0.015,
       "walkableZone": [
         172.92,
         1.33,
@@ -646,21 +605,20 @@
           173.22,
           1.7
         ],
-        "maxRadius": 400,
-        "simplifyM": 8,
+        "simplifyM": 6,
         "terrain": "profile",
-        "dropWidth": 14,
-        "passWidth": 8,
-        "lagoonDepth": 3.2,
+        "dropWidth": 150,
+        "passWidth": 300,
+        "lagoonDepth": 5,
         "flora": "atoll",
         "dock": [
           172.933,
           1.352
         ],
         "lagoon": "hull",
-        "beachWidth": 1.0,
+        "beachWidth": 8,
         "hullRatio": 0.25,
-        "reefMaxWidth": 8
+        "reefMaxWidth": 600
       },
       "world": {
         "farScale": 1.0,
@@ -668,7 +626,8 @@
           "startM": 500,
           "rate": 6.0
         },
-        "slowZones": []
+        "slowZones": [],
+        "landRadiusM": 34600
       }
     },
     {
@@ -685,7 +644,6 @@
         -2900
       ],
       "detail": "hero",
-      "islandScale": 0.01,
       "walkableZone": [
         202.5,
         1.97,
@@ -718,18 +676,18 @@
           202.88,
           2.08
         ],
-        "simplifyM": 15,
+        "simplifyM": 10,
         "terrain": "profile",
-        "dropWidth": 16,
-        "passWidth": 6,
-        "lagoonDepth": 2.5,
+        "dropWidth": 150,
+        "passWidth": 300,
+        "lagoonDepth": 3,
         "flora": "atoll",
         "dock": [
           202.527,
           1.985
         ],
         "lagoon": "close",
-        "beachWidth": 1.0
+        "beachWidth": 8
       },
       "world": {
         "farScale": 1.0,
@@ -737,7 +695,8 @@
           "startM": 500,
           "rate": 6.0
         },
-        "slowZones": []
+        "slowZones": [],
+        "landRadiusM": 31900
       }
     }
   ]

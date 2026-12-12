@@ -1,23 +1,25 @@
 """
-Pacific Passage offline geodata pipeline.
+Pacific Passage offline geodata pipeline (Phase 2: 1:1 world, tile pyramid).
 
+    npm run geo:layout             # first: world layout and warp (public/world/warp.bin)
     npm run geo:build              # all places with a `geo` block
     npm run geo:build -- au nf     # selected places
 
-For each place in src/data/places.json that has `islandScale`,
-`walkableZone` and a `geo` block:
+For each place in src/data/places.json with a `geo` block, through its exact warp zone
+(1:1 metres, or a similarity with a 1:1 port zone for Grande Terre and Viti Levu):
 
-  fetch (cached) → clip to bbox → simplify (metres) → project + lens
-  → rasterise coarse + fine grids (height, land class) → buildings / trees
-  → write public/world/<id>.bin
+  fetch (cached) → clip to bbox and to the zone polygon → simplify (real metres)
+  → overview grid of the whole zone (64/128 m)
+  → L1 tiles: 2 048 m at 16 m wherever there is land, reef or shallows (+ buildings, trees)
+  → L0 tiles: 512 m at 4 m inside the walkable zone
+  → public/world/<id>/base.ppz and public/world/<id>/L{0,1}/<i>_<j>.ppz (gzip PPW1)
 
-Then: public/world/chart.json (coastlines for the navigation chart),
-tools/geo/reference/<id>.json (near-raw outlines for `npm run geocheck`),
-an overlap check at the approved world positions, and a real-vs-game size
-report (tools/geo/REPORT.md). Exit code 1 if validation fails.
+Then public/world/chart.json (world-space coastlines), tools/geo/reference/<id>.json
+(near-raw outlines for `npm run geocheck`) and tools/geo/REPORT.md.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import struct
@@ -34,14 +36,14 @@ import shapely.affinity
 from rasterio.transform import Affine
 from scipy import ndimage
 
-from projection import EARTH_R, DEG, Projection
+from projection import EARTH_R, DEG
 from sources import dem_tiles_for, overture
 
 ROOT = Path(__file__).resolve().parents[2]
 PLACES = ROOT / "src" / "data" / "places.json"
 OUT = ROOT / "public" / "world"
 REF = Path(__file__).parent / "reference"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 # Land classes shared with src/world/worldData.ts (keep in sync).
 SEA, SAND, GRASS, FOREST, URBAN, ROCK, SCRUB, PARK, LAKE, REEF, LAGOON, PASS = range(12)
@@ -61,11 +63,12 @@ NATURAL_CLASS = {"forest": FOREST, "wood": FOREST, "tree_row": FOREST, "tree": F
 GLASS_TOWER, SANDSTONE, RES_BLOCK, TERRACE, WAREHOUSE = range(5)
 ROOF_FLAT, ROOF_GABLED, ROOF_HIPPED = range(3)
 
-DEFAULTS = {
-    "simplifyM": 8.0, "maxRadius": 1e9, "verticalExaggeration": 1.0, "terrain": "dem", "dem": "glo30",
-    "beachWidth": 3.0, "coastFade": 2.0, "dropWidth": 25.0, "passWidth": 0.0, "lagoonDepth": 3.0,
-    "coarseCell": 0.0, "fineCell": 1.5, "demOpen": 0, "landCover": False, "buildings": False, "treePoints": False,
-    "massingShoreM": 160.0, "maxMassing": 6000, "seaWaterKm2": 0.3, "minBuildingAreaM2": 30.0, "heroExclude": [], "chartTolerance": 0.8, "flora": "tropical", "lagoon": "close", "hullRatio": 0.25, "reefMaxWidth": 25.0,
+DEFAULTS = {  # lengths in game metres (1:1 except Grande Terre / Viti Levu beyond their port zone), heights in metres
+    "simplifyM": 8.0, "verticalExaggeration": 1.0, "terrain": "dem", "dem": "glo30", "beachWidth": 10.0,
+    "coastFade": 25.0, "dropWidth": 150.0, "passWidth": 0.0, "lagoonDepth": 5.0, "demOpen": 0, "landCover": False,
+    "buildings": False, "treePoints": False, "massingShoreM": 160.0, "maxMassing": 6000, "seaWaterKm2": 0.3,
+    "minBuildingAreaM2": 30.0, "heroExclude": [], "chartTolerance": 40.0, "flora": "tropical", "lagoon": "close",
+    "hullRatio": 0.25, "reefMaxWidth": 400.0, "colliderTol": 3.0,
 }
 
 
@@ -107,25 +110,74 @@ def polygons_only(g) -> shapely.Geometry:
     return shapely.union_all(parts) if parts else shapely.Polygon()
 
 
+class ZoneProj:
+    """Island-local projection through the place's exact warp zone (tools/geo/warp.py): metres east/south of
+    the anchor → game metres relative to the anchor. 1:1 for most places; a similarity with a 1:1 port zone
+    for Grande Terre and Viti Levu. Same interface the bake used before Phase 2."""
+
+    def __init__(self, zone):
+        self.z = zone
+
+    def to_metres(self, lon, lat):
+        e, n = self.z.to_local(lon, lat)
+        return e, -n
+
+    def metres_to_game(self, x, zs):
+        gx, gz = self.z.local_to_game(x, -np.asarray(zs, float))
+        return gx - self.z.gx, gz - self.z.gz
+
+    def lonlat_to_game(self, lon, lat):
+        return self.metres_to_game(*self.to_metres(lon, lat))
+
+    def game_to_lonlat(self, x, z):
+        return self.z.game_to_real(np.asarray(x, float) + self.z.gx, np.asarray(z, float) + self.z.gz)
+
+    def local_scale(self, x, zs):
+        """Game metres per real metre (geometric mean of radial and tangential scale): sizes heights and buildings."""
+        if self.z.port is None:
+            return np.full(np.shape(x), self.z.far_scale)
+        r = np.maximum(np.hypot(x, zs), 1e-6)
+        return np.sqrt(self.z.port.rho(r) / r * self.z.port.d_rho(r))
+
+    def to_dict(self) -> dict:
+        z = self.z
+        return {"lon0": z.lon0, "lat0": z.lat0, "gx": z.gx, "gz": z.gz, "farScale": z.far_scale,
+                "port": None if z.port is None else [z.port.r1, z.port.r2, z.port.r3]}
+
+
+def warp_zones() -> dict:
+    """Zone maps (from places.json) plus their polygons as solved by `npm run geo:layout` (public/world/warp.bin)."""
+    from warp import load_zones
+    path = OUT / "warp.bin"
+    if not path.exists():
+        raise SystemExit("public/world/warp.bin missing: run `npm run geo:layout` first")
+    b = path.read_bytes()
+    n = struct.unpack("<I", b[4:8])[0]
+    header = json.loads(b[8:8 + n])
+    polys = {zz["id"]: shapely.union_all([shapely.Polygon(np.array(r).reshape(-1, 2)) for r in zz["polygon"]]) for zz in header["zones"]}
+    zones = {z.id: z for z in load_zones(json.loads(PLACES.read_text())["places"])}
+    for zid, z in zones.items():
+        z.polygon = polys[zid]
+    return zones
+
+
 class Place:
-    def __init__(self, raw: dict):
+    def __init__(self, raw: dict, zone=None):
         self.raw = raw
         self.id: str = raw["id"]
         self.cfg = {**DEFAULTS, **raw["geo"]}
         self.bbox: list[float] = self.cfg["bbox"]
         self.walk: list[float] = raw["walkableZone"]
-        lon0, lat0 = raw["lon360"], raw["lat"]
-        tmp = Projection.create(lon0, lat0, raw["islandScale"], 1, 2, 1e9)
-        corners = lambda b: (np.array([b[0], b[2], b[0], b[2]]), np.array([b[1], b[1], b[3], b[3]]))
-        r0 = float(np.max(np.hypot(*tmp.to_metres(*corners(self.walk)))))
-        rext = float(np.max(np.hypot(*tmp.to_metres(*corners(self.bbox)))))
-        self.proj = Projection.create(lon0, lat0, raw["islandScale"], r0, rext, self.cfg["maxRadius"])
+        self.zone = zone
+        self.proj = ZoneProj(zone) if zone is not None else None
+        # Zone polygon in island-local game metres: nothing outside it belongs to this place.
+        self.zone_poly = None if zone is None else shapely.affinity.translate(zone.polygon, -zone.gx, -zone.gz)
 
-    # lon/lat geometry → metres → simplified → game-local
+    # lon/lat geometry → metres → simplified → island-local game metres
     def to_game(self, g, simplify_m: float | None = None):
         if g.is_empty:
             return g
-        g = shapely.segmentize(g, 0.002)  # keep long edges curved through the lens
+        g = shapely.segmentize(g, 0.002)  # keep long edges curved through a port profile
         g = shapely.transform(g, lambda c: np.column_stack(self.proj.to_metres(c[:, 0], c[:, 1])))
         tol = self.cfg["simplifyM"] if simplify_m is None else simplify_m
         if tol > 0:
@@ -221,46 +273,78 @@ class Grid:
         return slice(r0, r0 + other.h), slice(c0, c0 + other.w)
 
 
-def bake_grid(place: Place, grid: Grid, layers: dict, dem: Dem, seed: int) -> tuple[np.ndarray, np.ndarray]:
+def node_grid(x0: float, z0: float, cell: float, n: int) -> Grid:
+    """n × n samples exactly at x0 + i·cell (cell centres of a Grid offset by half a cell), so neighbouring
+    tiles share their edge samples and meshes meet without seams."""
+    return Grid(x0 - cell / 2, z0 - cell / 2, cell, n, n)
+
+
+class Overview:
+    """Whole-place classes at overview resolution, sampled by tiles for things a tile cannot see on its own
+    (which water is lagoon or pass, which reef is the wide inner flat)."""
+
+    def __init__(self, grid: Grid, cls: np.ndarray):
+        self.grid, self.cls = grid, cls
+
+    def sample(self, X: np.ndarray, Z: np.ndarray) -> np.ndarray:
+        g = self.grid
+        i = np.clip(np.floor((X - g.x0) / g.cell).astype(int), 0, g.w - 1)
+        j = np.clip(np.floor((Z - g.z0) / g.cell).astype(int), 0, g.h - 1)
+        return self.cls[j, i]
+
+
+def bake_grid(place: Place, grid: Grid, layers: dict, dem: Dem, seed: int, overview: Overview | None = None,
+              pad_cells: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Height (game metres) and land class at every sample of `grid`. With `overview`, lagoon/pass/reef-flat
+    decisions come from the whole-place overview (a tile cannot close an atoll ring on its own). `pad_cells`
+    extra samples on each side give correct distances at the edges; they are cropped from the result."""
     cfg = place.cfg
+    if pad_cells:
+        grid = Grid(grid.x0 - pad_cells * grid.cell, grid.z0 - pad_cells * grid.cell, grid.cell, grid.w + 2 * pad_cells, grid.h + 2 * pad_cells)
     land = grid.raster(layers["land"])
     reef = grid.raster(layers["reef"]) & (land == 0)
     lake = grid.raster(layers["lakes"]) & land
     cell = grid.cell
+    outside = ~shapely.contains_xy(place.zone_poly, grid.X, grid.Z)
+    land[outside] = 0
+    reef[outside] = 0
 
-    # Some OSM reef polygons cover a whole lagoon: keep reef only in a band along the outer edge.
-    filled_solid = ndimage.binary_fill_holes((land | reef).astype(bool))
-    if layers.get("hull") is not None:
-        filled_solid |= grid.raster([layers["hull"]]).astype(bool)
-    d_ext = ndimage.distance_transform_edt(filled_solid) * cell
-    wide_reef = (reef == 1) & (d_ext > cfg["reefMaxWidth"])
-    reef = (reef & ~wide_reef).astype(np.uint8)
+    if overview is None:
+        # Some OSM reef polygons cover a whole lagoon: keep reef only in a band along the outer edge.
+        filled_solid = ndimage.binary_fill_holes((land | reef).astype(bool))
+        if layers.get("hull") is not None:
+            filled_solid |= grid.raster([layers["hull"]]).astype(bool)
+        d_ext = ndimage.distance_transform_edt(filled_solid) * cell
+        reef = (reef & ~((reef == 1) & (d_ext > cfg["reefMaxWidth"]))).astype(np.uint8)
+        lagoon = np.zeros_like(land, dtype=bool)
+        passes = np.zeros_like(land, dtype=bool)
+        rad = max(1, int(round(cfg["passWidth"] / cell))) if cfg["passWidth"] > 0 else 0
+        if cfg["lagoon"] == "hull" and layers.get("hull") is not None:
+            solid = (land | reef).astype(bool)
+            inside = grid.raster([layers["hull"]]).astype(bool) & ~outside
+            lagoon = inside & ~solid
+            if rad:
+                yy, xx = np.ogrid[-rad:rad + 1, -rad:rad + 1]
+                closed = ndimage.binary_closing(solid, structure=xx * xx + yy * yy <= rad * rad, border_value=0)
+                rim = inside & ~ndimage.binary_erosion(inside, iterations=max(1, int(round(cfg["passWidth"] / cell))))
+                passes = rim & ~solid & ~closed
+                lagoon &= ~passes
+        elif rad:
+            solid = (land | reef).astype(bool)
+            yy, xx = np.ogrid[-rad:rad + 1, -rad:rad + 1]
+            closed = ndimage.binary_closing(solid, structure=xx * xx + yy * yy <= rad * rad, iterations=1, border_value=0)
+            filled = ndimage.binary_fill_holes(closed)
+            lagoon = filled & ~closed
+            passes = closed & ~solid & filled
+    else:
+        ov = overview.sample(grid.X, grid.Z)
+        reef = (reef & (ov != LAGOON)).astype(np.uint8)
+        lagoon = (ov == LAGOON) & (land == 0) & (reef == 0)
+        passes = (ov == PASS) & (land == 0) & (reef == 0)
     d_in = ndimage.distance_transform_edt(land) * cell
     d_out = ndimage.distance_transform_edt(1 - land) * cell
-    lagoon = np.zeros_like(land, dtype=bool)
-    passes = np.zeros_like(land, dtype=bool)
-    if cfg["lagoon"] == "hull" and layers.get("hull") is not None:
-        solid = (land | reef).astype(bool)
-        inside = grid.raster([layers["hull"]]).astype(bool)
-        solid = (land | reef).astype(bool)
-        lagoon = inside & ~solid
-        rad = max(1, int(round(cfg["passWidth"] / cell)))
-        yy, xx = np.ogrid[-rad:rad + 1, -rad:rad + 1]
-        closed = ndimage.binary_closing(solid, structure=xx * xx + yy * yy <= rad * rad, border_value=0)
-        rim = inside & ~ndimage.binary_erosion(inside, iterations=max(1, int(round(4 / cell))))
-        passes = rim & ~solid & ~closed
-        lagoon &= ~passes
-    elif cfg["passWidth"] > 0:
-        solid = (land | reef).astype(bool)
-        rad = max(1, int(round(cfg["passWidth"] / cell)))
-        yy, xx = np.ogrid[-rad:rad + 1, -rad:rad + 1]
-        disk = xx * xx + yy * yy <= rad * rad
-        closed = ndimage.binary_closing(solid, structure=disk, iterations=1, border_value=0)
-        filled = ndimage.binary_fill_holes(closed)
-        lagoon = filled & ~closed
-        passes = closed & ~solid & filled
 
-    # --- land height (game units)
+    # --- land height (game metres; heights scale with the local map so shapes keep their slopes)
     lon, lat = place.proj.game_to_lonlat(grid.X, grid.Z)
     mx, mz = place.proj.to_metres(lon, lat)
     local = place.proj.local_scale(mx, mz)
@@ -270,24 +354,25 @@ def bake_grid(place: Place, grid: Grid, layers: dict, dem: Dem, seed: int) -> tu
         base = 0.3 + 0.6 * smoothstep(0, cfg["beachWidth"], d_in)
         h_land = base + np.maximum(0, dem_g - base) * smoothstep(0, cfg["coastFade"], d_in)
         h_land = ndimage.gaussian_filter(h_land, 0.6)
-    else:  # atoll / low cay profile
-        n = value_noise(grid.X, grid.Z, 0.05, seed)
-        h_land = 0.3 + np.minimum(d_in * 0.16, 1.4 + 0.8 * n) * cfg["verticalExaggeration"]
+    else:  # atoll / low cay: a beach ridge rising a few metres, with gentle noise
+        n = value_noise(grid.X, grid.Z, 0.012, seed)
+        h_land = 0.4 + np.minimum(d_in * 0.12, 1.6 + 1.6 * n) * cfg["verticalExaggeration"]
     h_land = np.where(lake == 1, -0.8, h_land)
 
-    # --- sea depth
-    noise = value_noise(grid.X, grid.Z, 0.08, seed + 1)
+    # --- sea depth (metres below sea level; only the shallows matter for the water colour)
+    noise = value_noise(grid.X, grid.Z, 0.02, seed + 1)
     dep = 0.5 + 11.5 * smoothstep(0, cfg["dropWidth"], d_out)
     dep = np.where(lagoon, np.minimum(dep, cfg["lagoonDepth"] * (0.75 + 0.5 * noise)), dep)
     dep = np.where(passes, np.minimum(dep, 6.5), dep)
     reef_d = ndimage.distance_transform_edt(1 - reef) * cell
-    dep = np.where(reef == 1, 0.35 + 0.25 * noise, np.minimum(dep, 0.35 + reef_d * 0.9))
+    dep = np.where(reef == 1, 0.35 + 0.25 * noise, np.minimum(dep, 0.35 + reef_d * 0.25))
+    dep = np.where(outside & (land == 0), np.maximum(dep, 12.0), dep)
     h = np.where(land == 1, h_land, -dep)
 
     # --- classes
     cls = np.full(land.shape, SEA, dtype=np.uint8)
     cls[land == 1] = GRASS if cfg["landCover"] is False else SCRUB
-    for name, code in (("cover", None), ("natural", None)):
+    for name in ("cover", "natural"):
         for value, geoms in layers[name].items():
             grid.raster(geoms, value, out=cls)
     grid.raster(layers["urban"], URBAN, out=cls)
@@ -297,14 +382,17 @@ def bake_grid(place: Place, grid: Grid, layers: dict, dem: Dem, seed: int) -> tu
     cls[land == 0] = SEA
     gy, gx = np.gradient(h, cell)
     slope = np.hypot(gx, gy)
-    cls[(land == 1) & (slope > 1.1) & (h > 1.0)] = ROCK
+    cls[(land == 1) & (slope > 1.1) & (h > 2.0)] = ROCK
     if cfg["flora"] in ("tropical", "atoll"):
-        beach = (land == 1) & (d_in < cfg["beachWidth"]) & (h < 1.3) & (cls != URBAN)
+        beach = (land == 1) & (d_in < cfg["beachWidth"]) & (h < 3.0) & (cls != URBAN)
         cls[beach] = SAND
     cls[lake == 1] = LAKE
     cls[reef == 1] = REEF
     cls[lagoon & (land == 0) & (reef == 0)] = LAGOON
     cls[passes] = PASS
+    if pad_cells:
+        p = pad_cells
+        h, cls = h[p:-p, p:-p], cls[p:-p, p:-p]
     return h.astype(np.float32), cls
 
 
@@ -446,14 +534,10 @@ class Writer:
         header = json.dumps({"format": FORMAT_VERSION, **meta, "layers": self.layers}, separators=(",", ":")).encode()
         head = b"PPW1" + struct.pack("<I", len(header)) + header
         head += b"\0" * ((-len(head)) % 8)
-        path.write_bytes(head + b"".join(self.blobs))
-
-
-def grid_layers(w: Writer, prefix: str, grid: Grid, h: np.ndarray, cls: np.ndarray):
-    hq = np.clip(np.round(h * 50), -32768, 32767).astype(np.int16)  # 0.02 unit steps
-    info = {"x0": grid.x0, "z0": grid.z0, "cell": grid.cell, "w": grid.w, "h": grid.h}
-    w.add(prefix + ".height", hq, quantum=0.02, **info)
-    w.add(prefix + ".class", cls.astype(np.uint8), **info)
+        data = head + b"".join(self.blobs)
+        if path is not None:
+            path.write_bytes(data)
+        return data
 
 
 # ---------------------------------------------------------------------------
@@ -545,105 +629,197 @@ def collect_layers(place: Place):
     return land_ll, reef_ll, natural, natural_top, urban, park, lakes, cover, trees_ll
 
 
-def process(raw: dict) -> dict:
-    place = Place(raw)
+# ---------------------------------------------------------------------------
+# tile pyramid
+# ---------------------------------------------------------------------------
+
+N_NODES = 129                       # samples per tile side (128 cells): one mesh vertex per sample at LOD0
+LEVELS = {"L1": (2048.0, 16.0),     # every tile with land, reef or shallows: 2 km at 16 m
+          "L0": (512.0, 4.0)}       # walkable zone only: 512 m at 4 m
+HEIGHT_Q = 0.05                     # metres per int16 step
+
+
+def clip_layers(layers: dict, box) -> dict:
+    """Layers cut to a tile's padded box (rasterising a whole island per tile would be far too slow)."""
+    cut = lambda g: polygons_only(shapely.intersection(g, box)) if g is not None and not g.is_empty else g
+    out = {}
+    for k, v in layers.items():
+        if v is None:
+            out[k] = None
+        elif isinstance(v, dict):
+            out[k] = {c: [x for x in (cut(g) for g in gs) if not x.is_empty] for c, gs in v.items()}
+        elif isinstance(v, list):
+            out[k] = [x for x in (cut(g) for g in v) if not x.is_empty]
+        else:
+            out[k] = cut(v)
+    return out
+
+
+def grid_arrays(w: Writer, prefix: str, grid: Grid, h: np.ndarray, cls: np.ndarray):
+    """Heights as int16 steps, delta-encoded along x (rows compress far better), plus classes."""
+    hq = np.clip(np.round(h / HEIGHT_Q), -32768, 32767).astype(np.int32)
+    d = np.concatenate([hq[:, :1], np.diff(hq, axis=1)], axis=1)
+    info = {"x0": grid.x0 + grid.cell / 2, "z0": grid.z0 + grid.cell / 2, "cell": grid.cell, "w": grid.w, "h": grid.h}
+    w.add(prefix + "height", np.clip(d, -32768, 32767).astype(np.int16), quantum=HEIGHT_Q, encoding="deltaX", **info)
+    w.add(prefix + "class", cls.astype(np.uint8), **info)
+
+
+def write_ppz(path: Path, w: Writer, meta: dict) -> int:
+    """PPW1 file, gzip-compressed (served as an opaque .ppz and inflated with DecompressionStream)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = w.write(None, meta)
+    data = gzip.compress(raw, 9, mtime=0)
+    path.write_bytes(data)
+    return len(data)
+
+
+def tile_range(bounds, size: float):
+    i0, j0 = math.floor(bounds[0] / size), math.floor(bounds[1] / size)
+    i1, j1 = math.floor(bounds[2] / size), math.floor(bounds[3] / size)
+    return [(i, j) for j in range(j0, j1 + 1) for i in range(i0, i1 + 1)]
+
+
+def process(raw: dict, zone) -> dict:
+    place = Place(raw, zone)
     cfg, proj = place.cfg, place.proj
-    log(f"[{place.id}] scale {proj.scale} u/m, r0 {proj.r0 / 1000:.1f} km, rext {proj.rext / 1000:.1f} km, lens {proj.lens}")
     t0 = time.time()
+    seed = sum(ord(c) * 31 ** k for k, c in enumerate(place.id)) % 997
     land_ll, reef_ll, natural, natural_top, urban, park, lakes, cover, trees_ll = collect_layers(place)
     if land_ll.is_empty:
         raise SystemExit(f"[{place.id}] no land found in bbox {place.bbox}")
-
-    land_g = place.to_game(land_ll)
-    reef_g = place.to_game(reef_ll)
-    gg = lambda lst: [place.to_game(g) for g in lst]
+    zp = place.zone_poly
+    inz = lambda g: polygons_only(shapely.intersection(g, zp)) if not g.is_empty else g
+    land_g = inz(place.to_game(land_ll))
+    reef_g = inz(polygons_only(shapely.difference(place.to_game(reef_ll), land_g)))
+    gg = lambda lst: [x for x in (inz(place.to_game(g)) for g in lst) if not x.is_empty]
     hull = None
     if cfg["lagoon"] == "hull":
         pts = shapely.MultiPoint(shapely.get_coordinates(shapely.union_all([land_g, reef_g])))
-        hull = shapely.concave_hull(pts, ratio=cfg["hullRatio"])
+        hull = inz(shapely.concave_hull(pts, ratio=cfg["hullRatio"]))
     layers = {
         "hull": hull, "land": [land_g], "reef": [reef_g], "lakes": gg(lakes), "urban": gg(urban), "park": gg(park),
         "cover": {k: gg(v) for k, v in cover.items()}, "natural": {k: gg(v) for k, v in natural.items()},
         "natural_top": {k: gg(v) for k, v in natural_top.items()},
     }
-
-    # Grids: coarse over everything, fine over the walkable zone (padded so distances are right at its edges).
-    content = shapely.union_all([land_g, reef_g])
-    pad = cfg["dropWidth"] + 6
-    bounds = content.bounds
-    extent = max(bounds[2] - bounds[0], bounds[3] - bounds[1]) + 2 * pad
-    coarse_cell = cfg["coarseCell"] or max(2.0, round(extent / 420, 1))
-    coarse = Grid.covering(bounds, coarse_cell, pad)
-    wz = place.to_game(bbox_polygon(place.walk), 0).bounds
-    fine = Grid.covering(wz, cfg["fineCell"], 0)
-    fine_pad = Grid.covering(wz, cfg["fineCell"], pad + 10)
     dem = Dem(place)
-    h_c, c_c = bake_grid(place, coarse, layers, dem, 7)
-    h_fp, c_fp = bake_grid(place, fine_pad, layers, dem, 7)
-    sl = fine_pad.crop(fine)
-    h_f, c_f = h_fp[sl], c_fp[sl]
+    t1 = LEVELS["L1"][0]
 
-    w = Writer()
-    grid_layers(w, "coarse", coarse, h_c, c_c)
-    grid_layers(w, "fine", fine, h_f, c_f)
-    n_coast = w.rings("coast", [land_g])
-    n_reef = w.rings("reef", [reef_g])
+    # --- overview: the whole zone, aligned with the L1 tile lattice
+    zb = zp.bounds
+    extent = max(zb[2] - zb[0], zb[3] - zb[1])
+    oc = 64.0 if extent < 60000 else 128.0
+    ox0, oz0 = math.floor(zb[0] / t1) * t1, math.floor(zb[1] / t1) * t1
+    ow, oh = int(math.ceil((zb[2] - ox0) / oc)) + 1, int(math.ceil((zb[3] - oz0) / oc)) + 1
+    og = Grid(ox0 - oc / 2, oz0 - oc / 2, oc, ow, oh)
+    h_o, c_o = bake_grid(place, og, layers, dem, seed)
+    overview = Overview(og, c_o)
+    log(f"[{place.id}] overview {ow}x{oh} @ {oc:.0f} m ({time.time() - t0:.0f}s)")
 
+    # --- buildings and trees (island-local game metres), assigned to L1 tiles by centroid
     stats: dict = {}
+    bpts, bmeta = [], []
     if cfg["buildings"]:
         bt = overture(place.id, "buildings", "building", place.bbox,
                       ["height", "num_floors", "class", "subtype", "roof_shape", "sources", "is_underground", "geometry"])
         coast_m = shapely.transform(land_ll.boundary, lambda c: np.column_stack(proj.to_metres(c[:, 0], c[:, 1])))
         bd = bake_buildings(place, coast_m, bt)
-        stats["buildings"] = bd["stats"]
-        if bd["meta"]:
-            w.add("buildings.meta", np.array(bd["meta"], dtype=np.uint16))
-            w.add("buildings.coords", np.clip(np.round(np.concatenate(bd["pts"]) * 20), -32768, 32767).astype(np.int16), quantum=0.05)
+        keep = [k for k, pt in enumerate(bd["pts"]) if zp.contains(shapely.Point(*pt.mean(axis=0)))]
+        bpts, bmeta = [bd["pts"][k] for k in keep], [bd["meta"][k] for k in keep]
+        stats["buildings"] = {**bd["stats"], "kept": len(keep)}
+    tpts = np.zeros((0, 2))
     if trees_ll:
         tx, tz = proj.lonlat_to_game(np.array([p.x for p in trees_ll]), np.array([p.y for p in trees_ll]))
-        w.add("trees.coords", np.clip(np.round(np.column_stack([tx, tz]) * 20), -32768, 32767).astype(np.int16), quantum=0.05)
-        stats["trees"] = len(trees_ll)
+        tpts = np.column_stack([tx, tz])
+        stats["trees"] = len(tpts)
+    bcent = np.array([p.mean(axis=0) for p in bpts]) if bpts else np.zeros((0, 2))
 
-    # Fixtures let the TypeScript projection prove it matches this one.
-    fl = np.array([place.walk[0], place.walk[2], place.bbox[0], place.bbox[2], raw["lon360"]])
-    fa = np.array([place.walk[1], place.walk[3], place.bbox[3], place.bbox[1], raw["lat"]])
-    fx, fz = proj.lonlat_to_game(fl, fa)
+    # --- tiles
+    pdir = OUT / place.id
+    if pdir.exists():
+        for f in pdir.rglob("*.ppz"):
+            f.unlink()
+    shallow = shapely.buffer(shapely.union_all([land_g, reef_g] + ([hull] if hull is not None else [])), cfg["dropWidth"])
+    walk_g = inz(place.to_game(bbox_polygon(place.walk), 0))
+    index: dict = {}
+    sizes: dict = {}
+    for level, (size, cell) in LEVELS.items():
+        area = shallow if level == "L1" else shapely.intersection(shallow, walk_g)
+        if area.is_empty:
+            index[level] = {"size": size, "cell": cell, "n": N_NODES, "tiles": []}
+            continue
+        prepared = shapely.prepare(area) or area
+        pad_cells = int(min(40, math.ceil((cfg["dropWidth"] + 2 * cell) / cell)))
+        tiles, total = [], 0
+        for i, j in tile_range(area.bounds, size):
+            box = shapely.box(i * size, j * size, (i + 1) * size, (j + 1) * size)
+            if not shapely.intersects(area, box):
+                continue
+            grid = node_grid(i * size, j * size, cell, N_NODES)
+            sub = clip_layers(layers, shapely.buffer(box, (pad_cells + 2) * cell, join_style="mitre"))
+            h, cls = bake_grid(place, grid, sub, dem, seed, overview, pad_cells)
+            w = Writer()
+            grid_arrays(w, "", grid, h, cls)
+            meta = {"id": place.id, "level": level, "i": i, "j": j}
+            if level == "L1":
+                cx, cz = (i + 0.5) * size, (j + 0.5) * size
+                if len(bcent):
+                    sel = np.flatnonzero((np.floor(bcent[:, 0] / size) == i) & (np.floor(bcent[:, 1] / size) == j))
+                    if len(sel):
+                        w.add("buildings.meta", np.array([bmeta[k] for k in sel], dtype=np.uint16))
+                        rel = np.concatenate([bpts[k] for k in sel]) - [cx, cz]
+                        w.add("buildings.coords", np.clip(np.round(rel / 0.05), -32768, 32767).astype(np.int16), quantum=0.05)
+                if len(tpts):
+                    sel = (np.floor(tpts[:, 0] / size) == i) & (np.floor(tpts[:, 1] / size) == j)
+                    if sel.any():
+                        w.add("trees.coords", np.clip(np.round((tpts[sel] - [cx, cz]) / 0.05), -32768, 32767).astype(np.int16), quantum=0.05)
+            n = write_ppz(pdir / level / f"{i}_{j}.ppz", w, meta)
+            tiles.append([i, j, n])
+            total += n
+        index[level] = {"size": size, "cell": cell, "n": N_NODES, "tiles": tiles}
+        sizes[level] = (len(tiles), total)
+        log(f"[{place.id}] {level}: {len(tiles)} tiles, {total / 1e6:.2f} MB ({time.time() - t0:.0f}s)")
+
+    # --- base file: overview, coast and reef outlines (colliders, chart), tile index
+    w = Writer()
+    grid_arrays(w, "overview.", og, h_o, c_o)
+    coll_tol = cfg["colliderTol"]
+    n_coast = w.rings("coast", [shapely.simplify(land_g, coll_tol)])
+    n_reef = w.rings("reef", [shapely.simplify(reef_g, coll_tol)])
     dock = cfg.get("dock")
     dock_g = None
     if dock:
         dx, dz = proj.lonlat_to_game(np.array([dock[0]]), np.array([dock[1]]))
         dock_g = [round(float(dx[0]), 2), round(float(dz[0]), 2)]
+    content = shapely.union_all([land_g, reef_g])
+    wb = walk_g.bounds if not walk_g.is_empty else None
     meta = {
-        "id": place.id, "projection": proj.to_dict(), "flora": cfg["flora"], "bbox": place.bbox, "walkableZone": place.walk,
-        "bounds": [round(v, 2) for v in content.bounds], "dock": dock_g,
-        "fixtures": [[float(a), float(b), float(c), float(d)] for a, b, c, d in zip(fl, fa, fx, fz)],
+        "id": place.id, "zone": proj.to_dict(), "flora": cfg["flora"], "bbox": place.bbox,
+        "walkableZone": place.walk, "walkBounds": None if wb is None else [round(v, 1) for v in wb],
+        "bounds": [round(v, 1) for v in content.bounds], "dock": dock_g, "tiles": index,
         "stats": {"coastPoints": n_coast, "reefPoints": n_reef, **stats},
     }
-    OUT.mkdir(parents=True, exist_ok=True)
-    path = OUT / f"{place.id}.bin"
-    w.write(path, meta)
+    base_bytes = write_ppz(pdir / "base.ppz", w, meta)
 
     # Near-raw outline for geocheck (independent of the simplify tolerance used in game).
     ref_tol = min(2.0, cfg["simplifyM"] / 4)
     REF.mkdir(parents=True, exist_ok=True)
-    ref = {"id": place.id, "land": rings_list(place.to_game(land_ll, ref_tol), 2), "reef": rings_list(place.to_game(reef_ll, ref_tol), 2)}
+    ref = {"id": place.id, "land": rings_list(inz(place.to_game(land_ll, ref_tol)), 1),
+           "reef": rings_list(inz(place.to_game(reef_ll, ref_tol)), 1)}
     (REF / f"{place.id}.json").write_text(json.dumps(ref, separators=(",", ":")))
 
-    # Real vs game sizes.
     lb = land_ll.bounds
     real_w = (lb[2] - lb[0]) * DEG * math.cos(raw["lat"] * DEG) * EARTH_R / 1000
     real_h = (lb[3] - lb[1]) * DEG * EARTH_R / 1000
     gb = land_g.bounds
-    log(f"[{place.id}] {path.stat().st_size / 1024:.0f} KB, coarse {coarse.w}x{coarse.h}@{coarse.cell}, fine {fine.w}x{fine.h}@{fine.cell}, "
-        f"{n_coast} coast pts, {n_reef} reef pts, {stats} ({time.time() - t0:.0f}s)")
-    chart_tol = cfg["chartTolerance"]
-    ox, oz = raw["gamePos"]
+    log(f"[{place.id}] base {base_bytes / 1024:.0f} KB, {n_coast} coast pts, {n_reef} reef pts, {stats} ({time.time() - t0:.0f}s)")
+    tol = cfg["chartTolerance"]
+    world = lambda g: shapely.affinity.translate(g, zone.gx, zone.gz)
+    small = lambda g: shapely.union_all([q for q in shapely.get_parts(shapely.simplify(g, tol)) if q.area > tol * tol * 8] or [shapely.Polygon()])
     return {
-        "id": place.id, "place": raw, "proj": proj, "content_world": shapely.affinity.translate(content, ox, oz),
-        "chart": {"coast": rings_list(shapely.affinity.translate(shapely.simplify(land_g, chart_tol), ox, oz), 1),
-                  "reef": rings_list(shapely.affinity.translate(shapely.simplify(reef_g, chart_tol), ox, oz), 1)},
-        "report": {"real_km": (real_w, real_h), "game_units": (gb[2] - gb[0], gb[3] - gb[1]), "bytes": path.stat().st_size,
-                   "radius": float(max(abs(v) for v in content.bounds))},
+        "id": place.id, "place": raw,
+        "chart": {"coast": rings_list(world(small(land_g)), 0), "reef": rings_list(world(small(reef_g)), 0)},
+        "report": {"real_km": (real_w, real_h), "game_km": ((gb[2] - gb[0]) / 1000, (gb[3] - gb[1]) / 1000), "base": base_bytes,
+                   "levels": sizes, "radius": float(max(abs(v) for v in content.bounds)), "overview": (ow, oh, oc)},
     }
 
 
@@ -654,7 +830,7 @@ def rings_list(g, ndigits: int) -> list:
             continue
         c = np.round(np.asarray(poly.exterior.coords)[:-1], ndigits)
         if len(c) >= 3:
-            out.append(c.flatten().tolist())
+            out.append([float(v) if ndigits else int(v) for v in c.flatten()])
     return out
 
 
@@ -662,52 +838,36 @@ def main(argv: list[str]) -> int:
     data = json.loads(PLACES.read_text())
     places = [p for p in data["places"] if "geo" in p]
     selected = set(argv) if argv else {p["id"] for p in places}
-    results = []
-    for p in places:
-        if p["id"] in selected:
-            results.append(process(p))
+    zones = warp_zones()
+    results = [process(p, zones[p["id"]]) for p in places if p["id"] in selected]
     if selected != {p["id"] for p in places}:
-        log("(partial build: chart.json and overlap check only cover the rebuilt places plus existing chart entries)")
+        log("(partial build: chart.json keeps the existing entries of the other places)")
 
-    # chart.json: merge with existing entries so partial rebuilds keep the others.
     chart_path = OUT / "chart.json"
     chart = json.loads(chart_path.read_text()) if chart_path.exists() else {"places": {}}
+    if chart.get("format") != FORMAT_VERSION:
+        chart = {"places": {}}
     for r in results:
-        chart["places"][r["id"]] = {**r["chart"], "radius": round(r["report"]["radius"], 1)}
+        chart["places"][r["id"]] = {**r["chart"], "radius": round(r["report"]["radius"])}
     chart["format"] = FORMAT_VERSION
     chart_path.write_text(json.dumps(chart, separators=(",", ":")))
+    for old in OUT.glob("*.bin"):
+        if old.name != "warp.bin":
+            old.unlink()  # Phase 1 single-file islands
 
-    # Overlap check at approved world positions (with a little open water between islands).
-    ok = True
-    margin = 20.0
-    world = {}
-    for pid, c in chart["places"].items():
-        polys = [shapely.Polygon(np.array(r).reshape(-1, 2)).buffer(0) for r in c["coast"] + c["reef"]]
-        world[pid] = shapely.union_all(polys).buffer(margin / 2)
-    ids = sorted(world)
-    for i, a in enumerate(ids):
-        for b in ids[i + 1:]:
-            if world[a].intersects(world[b]):
-                log(f"OVERLAP: {a} and {b} come within {margin} units of each other")
-                ok = False
-
-    # Report.
-    lines = ["# Geodata report", "", f"Generated by tools/geo/build.py. World map scale for reference: "
-             "Sydney→Norfolk is 725 game units for ~1,500 km (≈0.5 units/km).", "",
-             "| Place | Real land extent (km) | Game extent (units) | Inner scale (units/km) | Lens | Radius (units) | File |",
+    lines = ["# Geodata report", "", "Generated by tools/geo/build.py (Phase 2 tile pyramid, game metres; see LAYOUT.md for the world layout).", "",
+             "| Place | Real land extent (km) | Game land extent (km) | Overview | L1 tiles (2 km @ 16 m) | L0 tiles (512 m @ 4 m) | Base |",
              "|---|---|---|---|---|---|---|"]
     for r in results:
-        p = r["proj"]
         rw, rh = r["report"]["real_km"]
-        gw, gh = r["report"]["game_units"]
-        lens = (f"yes: {p.r0 / 1000:.1f} km true scale, then {p.rext / 1000:.0f} km → {p.rmax.min():.0f}–{p.rmax.max():.0f} u"
-                if p.lens else "no (uniform)")
-        lines.append(f"| {r['id']} | {rw:.1f} × {rh:.1f} | {gw:.0f} × {gh:.0f} | {p.scale * 1000:.1f} | {lens} | "
-                     f"{r['report']['radius']:.0f} | {r['report']['bytes'] / 1024:.0f} KB |")
-    lines += ["", f"Overlap check: {'PASS' if ok else 'FAIL'}"]
+        gw, gh = r["report"]["game_km"]
+        ow, oh, oc = r["report"]["overview"]
+        lv = r["report"]["levels"]
+        f = lambda k: f"{lv[k][0]} · {lv[k][1] / 1e6:.1f} MB" if k in lv else "—"
+        lines.append(f"| {r['id']} | {rw:.1f} × {rh:.1f} | {gw:.1f} × {gh:.1f} | {ow}×{oh} @ {oc:.0f} m | {f('L1')} | {f('L0')} | {r['report']['base'] / 1024:.0f} KB |")
     (Path(__file__).parent / "REPORT.md").write_text("\n".join(lines) + "\n")
     log("\n".join(lines))
-    return 0 if ok else 1
+    return 0
 
 
 if __name__ == "__main__":
