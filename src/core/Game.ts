@@ -11,6 +11,7 @@ import { BOAT, SIM, WORLD } from '../config';
 import { PLACES, type Place, unverifiedFacts } from '../data/places';
 import { Lighting } from '../render/Lighting';
 import { PostFX } from '../render/PostFX';
+import { DetailCuller } from '../render/DetailCuller';
 import { globalUniforms } from '../style/materials';
 import { GOLDEN_HOUR, type TimeOfDay } from '../style/timeOfDay';
 import { DebugPanel } from '../ui/DebugPanel';
@@ -20,6 +21,10 @@ import { Birds } from '../world/Birds';
 import { distanceKm, kmToNauticalMiles, vectorToHeading } from '../world/geo';
 import { IslandLoader } from '../world/IslandLoader';
 import { Ocean } from '../world/Ocean';
+import { type ChartData, loadChart } from '../world/worldData';
+import { ChartGeo } from '../world/chartGeo';
+import { bearingDistance, Chart, type ChartFrame, ChartRenderer, Minimap } from '../ui/Chart';
+import { settings } from './Settings';
 import { SeabedMap } from '../world/SeabedMap';
 import { Sky } from '../world/Sky';
 import { Wind, type WindSample } from '../world/Wind';
@@ -64,6 +69,8 @@ export class Game {
   readonly boat: Boat;
   readonly birds = new Birds();
   readonly chase: ChaseCamera;
+  private chartData: ChartData | null = null;
+  readonly culler = new DetailCuller();
   readonly islands: IslandLoader;
   readonly post: PostFX;
 
@@ -80,6 +87,15 @@ export class Game {
   readonly stats: FrameStats = { frameMs: 16.7, drawCalls: 0, triangles: 0 };
   private readonly windSample: WindSample = { from: 0, strength: 1, dirX: 0, dirZ: 0 };
   private readonly reached = new Set<string>();
+  private readonly fired = new Set<string>();
+  /** Places seen (within sighting range); unsighted places show as "?" on the chart. */
+  private readonly sighted = new Set<string>();
+  /** Wake trail for the chart, flattened [x, z, …]. */
+  private trail: number[] = [];
+  private waypoint: { x: number; z: number } | null = null;
+  private readonly chartGeo = new ChartGeo(PLACES.map((p) => ({ x: p.gamePos[0], z: p.gamePos[1], lon360: p.lon360, lat: p.lat })));
+  private chart: Chart | null = null;
+  private minimap: Minimap | null = null;
   private near: string | null = null;
 
   constructor(private readonly container: HTMLElement, private readonly opts: GameOptions = {}) {
@@ -119,7 +135,11 @@ export class Game {
       loadRadius: WORLD.ISLAND_LOAD_RADIUS,
       unloadRadius: WORLD.ISLAND_UNLOAD_RADIUS,
       heightAt: (x, z) => this.ocean.heightAt(x, z),
-      onChange: () => this.seabed.invalidate(),
+      radiusOf: (id) => this.chartData?.places[id]?.radius ?? 0,
+      onChange: () => {
+        this.seabed.invalidate();
+        this.culler.collect(this.scene);
+      },
     });
 
     const ui = (this.ui = document.createElement('div'));
@@ -145,10 +165,16 @@ export class Game {
 
   async init(): Promise<void> {
     const start = PLACES[0]!;
+    this.chartData = await loadChart().catch((e: unknown) => {
+      console.warn('[world] chart index unavailable', e);
+      return null;
+    });
+    if (this.chartData) this.createChart(this.chartData);
     const island = await this.islands.ensure(start);
     const spawn = island?.spawn ?? { x: start.gamePos[0], z: start.gamePos[1], heading: Math.PI / 2 };
     this.boat.place(spawn.x, spawn.z, spawn.heading);
     this.reached.add(start.id);
+    this.sighted.add(start.id);
     this.states.transition('SAILING');
     this.loop.start();
     if (this.opts.skipTitle) this.begin(false);
@@ -157,6 +183,7 @@ export class Game {
 
   private begin(withHint: boolean): void {
     this.started = true;
+    this.minimap?.setVisible(settings.get('minimap'));
     this.input.enabled = true;
     this.hud.setVisible(true);
     if (!withHint) return;
@@ -183,6 +210,7 @@ export class Game {
     this.lighting.setShadowMapSize(level.shadowMapSize, level.shadowMapSize >= 2048 ? 85 : 65);
     this.sky.setCloudLayers(level.cloudLayers);
     this.seabed.setResolution(level.seabedResolution);
+    this.culler.factor = level.detailDistance;
     this.post.setQuality(level);
     this.onResize();
     if (emit) this.events.emit('quality:changed', { level, reason });
@@ -219,6 +247,7 @@ export class Game {
       this.boat.fixedUpdate(dt, input, this.windSample, this.islands.colliders);
       this.ocean.update(this.time, s.x, s.z);
       this.boat.render(1, dt, this.windSample, heightAt);
+      this.recordTrail(s.x, s.z);
     }
   }
 
@@ -247,6 +276,14 @@ export class Game {
     }
     this.swell = damp(this.swell, 1 - sheltered * (1 - WORLD.SHELTERED_SWELL), 0.8, dt);
     this.ocean.setSwell(this.swell);
+    if (this.started) {
+      for (const t of this.islands.triggers) {
+        if (this.fired.has(t.id) || Math.hypot(t.x - pos.x, t.z - pos.z) > t.radius) continue;
+        this.fired.add(t.id);
+        this.events.emit('trigger:entered', { id: t.id });
+        if (t.message) this.hud.showToast(t.message, 7);
+      }
+    }
     this.ocean.update(this.time, pos.x, pos.z);
 
     this.boat.render(alpha, dt, this.windSample, heightAt);
@@ -260,6 +297,7 @@ export class Game {
     // Shadows and seabed follow what the camera is looking at.
     const focus = this.chase.override ? new THREE.Vector3(this.chase.override.target.x, 0, this.chase.override.target.z) : pos;
     this.lighting.follow(focus);
+    this.culler.update(dt, this.chase.camera.position);
     this.seabed.update(this.renderer, this.scene, focus.x, focus.z);
     this.post.render(dt);
 
@@ -268,12 +306,81 @@ export class Game {
     this.stats.drawCalls = info.calls;
     this.stats.triangles = info.triangles;
 
-    if (this.started) this.updateHud(dt);
+    if (this.started) {
+      this.recordTrail(pos.x, pos.z);
+      this.updateHud(dt);
+      if (this.chart) {
+        if (this.input.pressed('map')) this.chart.toggle();
+        const frame = this.chart.isOpen || this.minimap ? this.chartFrame() : null;
+        if (frame) {
+          this.chart.render(frame);
+          this.minimap?.update(dt, frame);
+        }
+      }
+    }
     this.updateDebug(dt);
     this.input.endFrame();
   }
 
+  private createChart(data: ChartData): void {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const p of PLACES) {
+      const r = data.places[p.id]?.radius ?? 100;
+      x0 = Math.min(x0, p.gamePos[0] - r);
+      x1 = Math.max(x1, p.gamePos[0] + r);
+      z0 = Math.min(z0, p.gamePos[1] - r);
+      z1 = Math.max(z1, p.gamePos[1] + r);
+    }
+    const renderer = new ChartRenderer(data, PLACES, this.chartGeo);
+    this.chart = new Chart(this.ui, renderer, this.chartGeo, { x0, z0, x1, z1 }, (w) => {
+      this.waypoint = w;
+    });
+    this.minimap = new Minimap(this.ui, renderer);
+    this.minimap.setVisible(settings.get('minimap') && this.started);
+    settings.onChange((prefs) => this.minimap?.setVisible(prefs.minimap && this.started));
+    window.addEventListener('keydown', this.onChartKey);
+  }
+
+  private readonly onChartKey = (e: KeyboardEvent): void => {
+    if (e.code === 'Escape' && this.chart?.isOpen) this.chart.close();
+  };
+
+  /** Dev/photo-mode hook: open the chart, optionally with a waypoint. */
+  showChart(waypoint: { x: number; z: number } | null = null): void {
+    this.waypoint = waypoint;
+    if (this.chart && !this.chart.isOpen) this.chart.toggle();
+  }
+
+  private chartFrame(): ChartFrame {
+    const s = this.boat.state;
+    return {
+      boat: { x: s.x, z: s.z, heading: s.heading },
+      wind: { from: this.windSample.from, strength: this.windSample.strength },
+      trail: this.trail,
+      sighted: this.sighted,
+      stamped: this.reached,
+      waypoint: this.waypoint,
+    };
+  }
+
+  /** Record the wake trail: a point every few units, thinned by half when long. */
+  private recordTrail(x: number, z: number): void {
+    const n = this.trail.length;
+    if (n >= 2 && Math.hypot(x - this.trail[n - 2]!, z - this.trail[n - 1]!) < 4) return;
+    this.trail.push(x, z);
+    if (this.trail.length > 16000) this.trail = this.trail.filter((_, i) => i % 4 < 2);
+  }
+
   private trackPlaces(x: number, z: number): void {
+    for (const p of PLACES) {
+      if (this.sighted.has(p.id)) continue;
+      const r = this.chartData?.places[p.id]?.radius ?? 60;
+      if (Math.hypot(p.gamePos[0] - x, p.gamePos[1] - z) - r < WORLD.SIGHTING_RANGE) this.sighted.add(p.id);
+    }
+    if (this.waypoint && Math.hypot(this.waypoint.x - x, this.waypoint.z - z) < 12) {
+      this.waypoint = null;
+      this.hud.showToast('Waypoint reached', 3);
+    }
     let nearest: Place | null = null;
     let nearestD = Infinity;
     for (const p of PLACES) {
@@ -306,7 +413,10 @@ export class Game {
     const twa = trueWindAngle(s.heading, this.windSample.from);
     const next = this.nextPlace();
     let nextInfo = null;
-    if (next) {
+    if (this.waypoint) {
+      const bd = bearingDistance(this.chartGeo, s.x, s.z, this.waypoint.x, this.waypoint.z);
+      nextInfo = { name: 'Waypoint', bearing: bd.bearing, distanceNm: bd.nm };
+    } else if (next) {
       const dx = next.gamePos[0] - s.x;
       const dz = next.gamePos[1] - s.z;
       const dGame = Math.hypot(dx, dz);
@@ -357,6 +467,7 @@ export class Game {
   }
 
   dispose(): void {
+    window.removeEventListener('keydown', this.onChartKey);
     this.loop.stop();
     window.removeEventListener('resize', this.onResize);
     this.input.dispose();

@@ -8,9 +8,11 @@ export interface Prefs {
   invertLookX: boolean;
   /** Reverse vertical camera drag. */
   invertLookY: boolean;
+  /** Small chart in the corner while sailing. */
+  minimap: boolean;
 }
 
-export const DEFAULTS: Prefs = { invertLookX: false, invertLookY: false };
+export const DEFAULTS: Prefs = { invertLookX: false, invertLookY: false, minimap: false };
 
 const STORAGE_KEY = 'pacific-passage:settings:v1';
 

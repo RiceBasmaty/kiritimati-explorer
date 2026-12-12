@@ -106,6 +106,8 @@ export const WORLD = {
   /** Islands load inside this distance and unload beyond UNLOAD. */
   ISLAND_LOAD_RADIUS: 950,
   ISLAND_UNLOAD_RADIUS: 1250,
+  /** A place is "sighted" (named on the chart) within this distance of its coast. */
+  SIGHTING_RANGE: 420,
   /** Swell is damped in sheltered water near land (multiplier). */
   SHELTERED_SWELL: 0.35,
 } as const;

@@ -1,5 +1,6 @@
 /** Title card shown over the live scene until the player sets sail. */
 import { settings } from '../core/Settings';
+import { showCredits } from './Credits';
 import { $, el } from './dom';
 
 export class TitleScreen {
@@ -17,9 +18,12 @@ export class TitleScreen {
           <div><dt><kbd>W</kbd><kbd>S</kbd></dt><dd>Raise / lower sail</dd></div>
           <div><dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Steer</dd></div>
           <div><dt><kbd>Drag</kbd><kbd>Wheel</kbd></dt><dd>Look around / zoom</dd></div>
+          <div><dt><kbd>M</kbd></dt><dd>Navigation chart</dd></div>
         </dl>
         <label class="setting"><input type="checkbox" data-setting="invertLookX" /> Invert camera drag</label>
+        <label class="setting"><input type="checkbox" data-setting="minimap" /> Show minimap</label>
         <p class="tip">Tip: the trade wind blows from the east. You can't sail straight into it, so sail across it and zig-zag.</p>
+        <button class="btn link" type="button" data-action="credits">Credits &amp; data sources</button>
       </div>
     `;
     parent.appendChild(this.root);
@@ -28,9 +32,12 @@ export class TitleScreen {
       this.hide();
       onStart();
     });
-    const invert = $<HTMLInputElement>(this.root, '[data-setting="invertLookX"]');
-    invert.checked = settings.get('invertLookX');
-    invert.addEventListener('change', () => settings.set('invertLookX', invert.checked));
+    for (const key of ['invertLookX', 'minimap'] as const) {
+      const box = $<HTMLInputElement>(this.root, `[data-setting="${key}"]`);
+      box.checked = settings.get(key);
+      box.addEventListener('change', () => settings.set(key, box.checked));
+    }
+    $<HTMLButtonElement>(this.root, '[data-action="credits"]').addEventListener('click', () => showCredits(parent));
     queueMicrotask(() => btn.focus());
   }
 

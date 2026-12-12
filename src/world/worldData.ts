@@ -198,6 +198,7 @@ export class IslandData {
 
 /** Chart index: simplified world-space coastlines of every place (one small file, loaded at boot). */
 export interface ChartPlace {
+  /** World-space rings, each flattened as [x0, z0, x1, z1, …]. */
   coast: number[][];
   reef: number[][];
   radius: number;

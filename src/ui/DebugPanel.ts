@@ -32,6 +32,7 @@ export class DebugPanel {
       <div class="quality">${buttons}<button type="button" data-q="auto">auto</button></div>
       <label class="setting"><input type="checkbox" data-setting="invertLookX" /> invert drag ↔</label>
       <label class="setting"><input type="checkbox" data-setting="invertLookY" /> invert drag ↕</label>
+      <label class="setting"><input type="checkbox" data-setting="minimap" /> minimap</label>
       <pre class="stats"></pre>
     `;
     this.root.addEventListener('click', (e) => {
@@ -40,7 +41,7 @@ export class DebugPanel {
       onQuality(q === 'auto' ? 'auto' : Number(q));
     });
     for (const box of this.root.querySelectorAll<HTMLInputElement>('[data-setting]')) {
-      const key = box.dataset['setting'] as 'invertLookX' | 'invertLookY';
+      const key = box.dataset['setting'] as 'invertLookX' | 'invertLookY' | 'minimap';
       box.checked = settings.get(key);
       box.addEventListener('change', () => settings.set(key, box.checked));
       settings.onChange((p) => (box.checked = p[key]));
