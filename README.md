@@ -36,7 +36,7 @@ npm run dev          # http://localhost:5173
 | `W` / `↑`         | Raise sail (hold)       |
 | `S` / `↓`         | Lower sail (hold)       |
 | `A` `D` / `←` `→` | Steer                   |
-| Mouse drag        | Look around (recentres) |
+| Mouse drag        | Look around (recentres); invert in title screen or debug panel |
 | Wheel or `+` `-`  | Zoom                    |
 | `` ` ``           | Toggle debug panel      |
 

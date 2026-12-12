@@ -6,6 +6,7 @@
  * the wheel or +/-. Never dips below the water. A fixed `override` pose is
  * used by photo mode (screenshot presets).
  */
+import { settings } from '../core/Settings';
 import * as THREE from 'three';
 import { CAMERA } from '../config';
 import { clamp, damp, dampAngle } from '../core/math';
@@ -54,8 +55,11 @@ export class ChaseCamera {
 
   private readonly onMove = (e: PointerEvent): void => {
     if (!this.dragging) return;
-    this.orbitOffset -= (e.clientX - this.lastX) * 0.006;
-    this.pitchOffset = clamp(this.pitchOffset + (e.clientY - this.lastY) * 0.004, -0.25, 0.8);
+    // Default: drag right → view turns right. Either axis can be reversed in settings.
+    const sx = settings.get('invertLookX') ? -1 : 1;
+    const sy = settings.get('invertLookY') ? -1 : 1;
+    this.orbitOffset += (e.clientX - this.lastX) * 0.006 * sx;
+    this.pitchOffset = clamp(this.pitchOffset + (e.clientY - this.lastY) * 0.004 * sy, -0.25, 0.8);
     this.lastX = e.clientX;
     this.lastY = e.clientY;
     this.sinceDrag = 0;

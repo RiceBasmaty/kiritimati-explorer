@@ -1,4 +1,5 @@
 /** Title card shown over the live scene until the player sets sail. */
+import { settings } from '../core/Settings';
 import { $, el } from './dom';
 
 export class TitleScreen {
@@ -17,6 +18,7 @@ export class TitleScreen {
           <div><dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Steer</dd></div>
           <div><dt><kbd>Drag</kbd><kbd>Wheel</kbd></dt><dd>Look around / zoom</dd></div>
         </dl>
+        <label class="setting"><input type="checkbox" data-setting="invertLookX" /> Invert camera drag</label>
         <p class="tip">Tip: the trade wind blows from the east. You can't sail straight into it, so sail across it and zig-zag.</p>
       </div>
     `;
@@ -26,6 +28,9 @@ export class TitleScreen {
       this.hide();
       onStart();
     });
+    const invert = $<HTMLInputElement>(this.root, '[data-setting="invertLookX"]');
+    invert.checked = settings.get('invertLookX');
+    invert.addEventListener('change', () => settings.set('invertLookX', invert.checked));
     queueMicrotask(() => btn.focus());
   }
 

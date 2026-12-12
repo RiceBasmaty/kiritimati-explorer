@@ -203,6 +203,27 @@ body.ready .boot-splash {
 .controls dd {
   margin: 0;
 }
+.setting {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.setting input {
+  accent-color: var(--sea);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.debug-panel .setting {
+  display: flex;
+  margin: 6px 0 0;
+  color: inherit;
+  font-size: 12px;
+}
 .tip {
   margin: 20px 0 0;
   padding-top: 16px;

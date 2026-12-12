@@ -3,6 +3,7 @@
  * simulation values. Toggle with the backquote key (`) or open with ?debug.
  */
 import { QUALITY_LEVELS } from '../core/Quality';
+import { settings } from '../core/Settings';
 import { $, el, setText } from './dom';
 
 export interface DebugData {
@@ -29,6 +30,8 @@ export class DebugPanel {
     this.root.innerHTML = `
       <header>Debug <span class="hint">toggle with \`</span></header>
       <div class="quality">${buttons}<button type="button" data-q="auto">auto</button></div>
+      <label class="setting"><input type="checkbox" data-setting="invertLookX" /> invert drag ↔</label>
+      <label class="setting"><input type="checkbox" data-setting="invertLookY" /> invert drag ↕</label>
       <pre class="stats"></pre>
     `;
     this.root.addEventListener('click', (e) => {
@@ -36,6 +39,12 @@ export class DebugPanel {
       if (q === undefined) return;
       onQuality(q === 'auto' ? 'auto' : Number(q));
     });
+    for (const box of this.root.querySelectorAll<HTMLInputElement>('[data-setting]')) {
+      const key = box.dataset['setting'] as 'invertLookX' | 'invertLookY';
+      box.checked = settings.get(key);
+      box.addEventListener('change', () => settings.set(key, box.checked));
+      settings.onChange((p) => (box.checked = p[key]));
+    }
     parent.appendChild(this.root);
     this.stats = $(this.root, '.stats');
     this.root.classList.toggle('hidden', !this.visible);
