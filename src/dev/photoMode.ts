@@ -8,22 +8,25 @@ import type { CameraPose } from '../camera/ChaseCamera';
 import * as THREE from 'three';
 import { DEG } from '../core/math';
 import { PLACES } from '../data/places';
-import type { Projection } from '../world/projection';
-import { IslandData, loadChart } from '../world/worldData';
+import { buildPerson } from '../kit/person';
+import { loadChart } from '../world/worldData';
 
 /**
- * Sydney presets are written in real coordinates (lon, lat, height in game
- * units) and resolved through the baked island's projection, so they stay
- * valid whatever the lens parameters.
+ * Presets near land are written in real coordinates (lon360, lat, height in
+ * metres) and resolved through the place's zone map (the runtime warp), so
+ * they stay valid whatever the layout. Open-sea presets use world metres.
  */
 interface GeoPoint {
   lon: number;
   lat: number;
   y: number;
+  /** Zone to resolve through (default 'au'). */
+  place?: string;
 }
 type At = GeoPoint | { x: number; y: number; z: number };
 
-const NORFOLK = { x: 650, z: -320 };
+/** Approved route layout × stretch: a point in open water between two places. */
+const sea = (gx: number, gz: number): { x: number; z: number } => ({ x: gx * 110, z: gz * 110 });
 
 export interface ShotPreset {
   name: string;
@@ -37,6 +40,8 @@ export interface ShotPreset {
   chart?: { waypoint?: { x: number; z: number } };
   /** Disable distance fog (for map-like overhead views). */
   noFog?: boolean;
+  /** People placed for the shot (scale references, everyday poses). */
+  people?: Array<{ at: GeoPoint; facingDeg: number; pose: 'line' | 'basket' }>;
 }
 
 /** Vertical field of view of the top-down island shots. */
@@ -53,8 +58,8 @@ async function topDownPreset(name: string): Promise<ResolvedPreset | null> {
   if (!place) return null;
   const chart = await loadChart();
   const cp = chart.places[id];
-  let [x, z] = place.gamePos;
-  let radius = Math.max(60, cp?.radius ?? 120) * 1.08;
+  let [x, z] = place.pos;
+  let radius = Math.max(600, cp?.radius ?? 1200) * 1.08;
   const flat = cp ? cp.coast.flat().concat(cp.reef.flat()) : [];
   if (flat.length) {
     // Frame the whole outline (the anchor is the port, not the island's centre).
@@ -63,7 +68,7 @@ async function topDownPreset(name: string): Promise<ResolvedPreset | null> {
     x = (x0 + x1) / 2;
     z = (z0 + z1) / 2;
     const aspect = innerWidth / innerHeight;
-    radius = Math.max((z1 - z0) / 2, (x1 - x0) / 2 / aspect) * 1.08 + 10;
+    radius = Math.max((z1 - z0) / 2, (x1 - x0) / 2 / aspect) * 1.08 + 100;
   }
   const h = radius / Math.tan((TOPDOWN_FOV / 2) * DEG);
   return {
@@ -71,13 +76,15 @@ async function topDownPreset(name: string): Promise<ResolvedPreset | null> {
     description: `Top-down view of ${place.name}`,
     boat: { x: x + radius * 1.15, z: z + radius * 0.9, headingDeg: 0, sail: 0 },
     simulate: 1,
-    camera: { kind: 'fixed', position: { x, y: h, z }, target: { x, y: 0, z }, up: { x: 0, y: 0, z: -1 }, fov: TOPDOWN_FOV, far: h + 400 },
+    camera: { kind: 'fixed', position: { x, y: h, z }, target: { x, y: 0, z }, up: { x: 0, y: 0, z: -1 }, fov: TOPDOWN_FOV, far: h + 2000 },
     hud: false,
     noFog: true,
   };
 }
 
-const geo = (lon: number, lat: number, y = 0): GeoPoint => ({ lon, lat, y });
+const geo = (lon: number, lat: number, y = 0, place?: string): GeoPoint => ({ lon, lat, y, ...(place ? { place } : {}) });
+const nf = (lon: number, lat: number, y = 0): GeoPoint => geo(lon, lat, y, 'nf');
+const tv = (lon: number, lat: number, y = 0): GeoPoint => geo(lon, lat, y, 'tv');
 
 export const SHOT_PRESETS: readonly ShotPreset[] = [
   {
@@ -85,7 +92,7 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
     description: 'High establishing shot over the inner harbour: Opera House, Bridge, CBD',
     boat: { at: geo(151.2172, -33.8545), headingDeg: 250, sail: 1 },
     simulate: 6,
-    camera: { kind: 'fixed', position: geo(151.2330, -33.8475, 62), target: geo(151.2110, -33.8570, 2), fov: 50 },
+    camera: { kind: 'fixed', position: geo(151.2330, -33.8475, 420), target: geo(151.2110, -33.8570, 20), fov: 50 },
     hud: false,
   },
   {
@@ -93,7 +100,7 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
     description: 'Spawn view: Sydney Cove and Circular Quay, Opera House left, Bridge right',
     boat: { at: geo(151.2106, -33.8572), headingDeg: 190, sail: 0.4 },
     simulate: 4,
-    camera: { kind: 'fixed', position: geo(151.2128, -33.8528, 26), target: geo(151.2098, -33.8608, 3), fov: 55 },
+    camera: { kind: 'fixed', position: geo(151.2128, -33.8528, 120), target: geo(151.2098, -33.8608, 15), fov: 55 },
     hud: false,
   },
   {
@@ -101,7 +108,7 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
     description: 'From the water east of Bennelong Point: Opera House with the Bridge behind',
     boat: { at: geo(151.2178, -33.8556), headingDeg: 285, sail: 1 },
     simulate: 6,
-    camera: { kind: 'fixed', position: geo(151.2215, -33.8562, 7), target: geo(151.2110, -33.8545, 7), fov: 50 },
+    camera: { kind: 'fixed', position: geo(151.2215, -33.8562, 12), target: geo(151.2110, -33.8545, 30), fov: 50 },
     hud: false,
   },
   {
@@ -120,12 +127,12 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
     simulate: 40,
     camera: { kind: 'chase', yaw: 0, pitch: -0.1, distance: 20 },
     hud: true,
-    chart: { waypoint: { x: 560, z: -260 } },
+    chart: { waypoint: sea(560, -260) },
   },
   {
     name: 'boat-chase',
     description: 'Close chase camera on a beam reach, wake and sail visible',
-    boat: { at: { x: 200, z: -190 }, headingDeg: 25, sail: 1 },
+    boat: { at: sea(200, -190), headingDeg: 25, sail: 1 },
     simulate: 10,
     camera: { kind: 'chase', yaw: 0.75, pitch: -0.12, distance: 16 },
     hud: true,
@@ -133,15 +140,15 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
   {
     name: 'coast-top-down',
     description: 'Looking down on a coast: beach, reef, shore foam (Kingston, Norfolk Island)',
-    boat: { at: { x: NORFOLK.x - 20, z: NORFOLK.z + 40 }, headingDeg: 80, sail: 1 },
+    boat: { at: nf(167.9585, -29.0600), headingDeg: 80, sail: 1 },
     simulate: 6,
-    camera: { kind: 'fixed', position: { x: NORFOLK.x - 15, y: 110, z: NORFOLK.z + 90 }, target: { x: NORFOLK.x, y: 0, z: NORFOLK.z + 5 }, fov: 50 },
+    camera: { kind: 'fixed', position: nf(167.9545, -29.0640, 420), target: nf(167.9585, -29.0570, 0), fov: 50 },
     hud: false,
   },
   {
     name: 'ocean-horizon',
     description: 'Open ocean looking toward the low sun: glint streak, clouds, haze',
-    boat: { at: { x: 380, z: -700 }, headingDeg: 292, sail: 1 },
+    boat: { at: sea(380, -700), headingDeg: 292, sail: 1 },
     simulate: 8,
     camera: { kind: 'chase', yaw: 0.25, pitch: -0.12, distance: 20 },
     hud: false,
@@ -149,25 +156,42 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
   {
     name: 'island-approach',
     description: 'Sailing toward Norfolk Island from the south-west',
-    boat: { at: { x: NORFOLK.x - 110, z: NORFOLK.z + 70 }, headingDeg: 40, sail: 1 },
+    boat: { at: nf(167.905, -29.095), headingDeg: 40, sail: 1 },
     simulate: 8,
     camera: { kind: 'chase', yaw: 0.38, pitch: 0.02, distance: 24 },
     hud: false,
   },
+  {
+    name: 'scale-check',
+    description: 'Scale check at Funafuti: the boat moored on the lagoon side, a person on the jetty, houses behind (low camera)',
+    boat: { at: tv(179.19515, -8.52345), headingDeg: 0, sail: 0 },
+    simulate: 3,
+    camera: { kind: 'fixed', position: tv(179.19480, -8.52395, 1.8), target: tv(179.19575, -8.52335, 3), fov: 50 },
+    hud: false,
+    people: [
+      { at: tv(179.19535, -8.52345), facingDeg: 270, pose: 'line' },
+      { at: tv(179.19590, -8.52330), facingDeg: 200, pose: 'basket' },
+    ],
+  },
+  {
+    name: 'topdown-fongafale',
+    description: 'Straight down on Fongafale (Funafuti) with the boat moored at the jetty',
+    boat: { at: tv(179.19515, -8.52345), headingDeg: 0, sail: 0 },
+    simulate: 2,
+    camera: { kind: 'fixed', position: tv(179.1965, -8.5235, 2400), target: tv(179.1965, -8.5235, 0), up: { x: 0, y: 0, z: -1 }, fov: TOPDOWN_FOV, far: 5000 },
+    hud: false,
+    noFog: true,
+  },
 ];
 
-/** Resolve geo points (Sydney presets) to world coordinates. */
-async function resolve(preset: ShotPreset): Promise<ResolvedPreset> {
-  const usesGeo = (a: unknown): boolean => typeof a === 'object' && a !== null && 'lon' in a;
-  let proj: Projection | null = null;
-  const au = PLACES.find((p) => p.id === 'au')!;
-  if (usesGeo(preset.boat.at) || (preset.camera.kind === 'fixed' && (usesGeo(preset.camera.position) || usesGeo(preset.camera.target)))) {
-    proj = (await IslandData.load('au')).projection;
-  }
+/** Resolve geo points through the place's zone map to world metres. */
+function resolve(game: Game, preset: ShotPreset): ResolvedPreset {
   const w = (a: At | { x: number; z: number }): { x: number; y: number; z: number } => {
     if ('lon' in a) {
-      const [x, z] = proj!.toGame(a.lon, a.lat);
-      return { x: x + au.gamePos[0], y: a.y, z: z + au.gamePos[1] };
+      const zone = game.warp?.byId.get(a.place ?? 'au');
+      if (!zone) throw new Error('photo mode needs public/world/warp.bin');
+      const [x, z] = zone.realToGame(a.lon, a.lat);
+      return { x, y: a.y, z };
     }
     return { x: a.x, y: 'y' in a ? a.y : 0, z: a.z };
   };
@@ -176,10 +200,12 @@ async function resolve(preset: ShotPreset): Promise<ResolvedPreset> {
     preset.camera.kind === 'fixed'
       ? { ...preset.camera, position: w(preset.camera.position), target: w(preset.camera.target) }
       : preset.camera;
-  return { ...preset, boat: { x: boat.x, z: boat.z, headingDeg: preset.boat.headingDeg, sail: preset.boat.sail }, camera };
+  const people = (preset.people ?? []).map((p) => ({ ...w(p.at), facingDeg: p.facingDeg, pose: p.pose }));
+  return { ...preset, boat: { x: boat.x, z: boat.z, headingDeg: preset.boat.headingDeg, sail: preset.boat.sail }, camera, people };
 }
 
-interface ResolvedPreset extends Omit<ShotPreset, 'boat' | 'camera'> {
+interface ResolvedPreset extends Omit<ShotPreset, 'boat' | 'camera' | 'people'> {
+  people?: Array<{ x: number; y: number; z: number; facingDeg: number; pose: 'line' | 'basket' }>;
   boat: { x: number; z: number; headingDeg: number; sail: number };
   camera: { kind: 'chase'; yaw: number; pitch: number; distance: number } | ({ kind: 'fixed' } & CameraPose);
 }
@@ -195,7 +221,7 @@ const nextFrame = (): Promise<number> => new Promise((r) => requestAnimationFram
 
 export async function runPhotoMode(game: Game, name: string): Promise<void> {
   const named = SHOT_PRESETS.find((p) => p.name === name);
-  const preset = named ? await resolve(named) : name.startsWith('topdown-') ? await topDownPreset(name) : null;
+  const preset = named ? resolve(game, named) : name.startsWith('topdown-') ? await topDownPreset(name) : null;
   if (!preset) throw new Error(`Unknown shot preset "${name}". Options: ${SHOT_PRESETS.map((p) => p.name).join(', ')}`);
   game.setHudVisible(preset.hud);
   game.boat.place(preset.boat.x, preset.boat.z, preset.boat.headingDeg * DEG);
@@ -206,6 +232,13 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
   if (preset.camera.kind === 'fixed') game.islands.update(0, 0, preset.camera.target.x, preset.camera.target.z);
   game.islands.update(0, 0, preset.boat.x, preset.boat.z);
   await game.islands.settled();
+  for (const [i, p] of (preset.people ?? []).entries()) {
+    const g = buildPerson(p.pose, i % 2 ? 'roofRed' : 'deepWater', i);
+    // Stand on the jetty deck or the ground, whichever is higher.
+    g.position.set(p.x, Math.max(p.y, game.islands.groundAt(p.x, p.z) ?? 0, 0.9), p.z);
+    g.rotation.y = -p.facingDeg * DEG;
+    game.scene.add(g);
+  }
   game.fastForward(preset.simulate, { steer: 0, sail: 0 });
 
   if (preset.camera.kind === 'fixed') game.chase.override = preset.camera;
@@ -216,7 +249,7 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
     game.scene.fog.far = 2e5;
     // The ocean grid follows the boat and is sized for chase views; cover the whole frame.
     game.ocean.mesh.scale.setScalar(2.5);
-    game.seabed.setSize(4000);
+    game.seabed.setSize(Math.max(4000, (preset.camera.kind === 'fixed' ? preset.camera.position.y : 0) * 1.2));
     game.lighting.setShadowMapSize(0);
     game.culler.factor = 100;
   }

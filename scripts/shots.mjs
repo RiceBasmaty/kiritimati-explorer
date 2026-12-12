@@ -32,6 +32,8 @@ const PRESETS = [
   'coast-top-down',
   'ocean-horizon',
   'island-approach',
+  'scale-check',
+  'topdown-fongafale',
   // Straight-down view of every place (exact linear map of the sea-level plane).
   ...places.map((p) => `topdown-${p.id}`),
 ];

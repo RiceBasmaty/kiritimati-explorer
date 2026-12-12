@@ -12,7 +12,9 @@ type Rng = () => number;
 import { Batch } from '../kit/batch';
 import { addPalm, addTree } from '../kit/props';
 import { shade, type Token } from '../style/palette';
-import { LandClass, type Flora, type IslandData } from '../world/worldData';
+import { LandClass, type Flora } from '../world/worldData';
+import type { NodeGrid } from '../world/placeData';
+import { SCALE } from '../core/scale';
 
 export type Species = 'palm' | 'palmLow' | 'broadleaf' | 'roundTree' | 'pine' | 'bush';
 
@@ -101,15 +103,15 @@ export interface Plant {
   rot: number;
 }
 
-const CHUNK = 220;
+const CHUNK = 512;
 
 /** Build chunked InstancedMeshes for a list of plants (island-local coordinates). */
-export function instancePlants(plants: readonly Plant[], castShadow = true): THREE.Group {
+export function instancePlants(plants: readonly Plant[], castShadow = true, chunk = CHUNK): THREE.Group {
   const group = new THREE.Group();
   group.name = 'vegetation';
   const buckets = new Map<string, Plant[]>();
   for (const p of plants) {
-    const key = `${p.species}:${Math.floor(p.x / CHUNK)},${Math.floor(p.z / CHUNK)}`;
+    const key = `${p.species}:${Math.floor(p.x / chunk)},${Math.floor(p.z / chunk)}`;
     let list = buckets.get(key);
     if (!list) buckets.set(key, (list = []));
     list.push(p);
@@ -134,7 +136,7 @@ export function instancePlants(plants: readonly Plant[], castShadow = true): THR
       mesh.name = `veg:${key}`;
       mesh.userData['sharedGeometry'] = true;
       // Small plants vanish into the fog first (see DetailCuller).
-      mesh.userData['cullDistance'] = species === 'bush' || species === 'palmLow' ? 360 : 520;
+      mesh.userData['cullDistance'] = species === 'bush' ? 700 : species === 'palm' ? 900 : 1600;
       group.add(mesh);
     }
   }
@@ -142,85 +144,92 @@ export function instancePlants(plants: readonly Plant[], castShadow = true): THR
 }
 
 interface Density {
-  /** Plants per 100 square units for a land class. */
+  /** Plants per 100 m² for a land class (before the per-tile budget). */
   [cls: number]: number;
 }
 
+/**
+ * Plant sizes at 1:1: prototypes are authored in metres, so these scales bring
+ * them to real heights (coconut palm 10–20 m, Norfolk pine 25–50 m; scale.ts).
+ */
+export const SPECIES_SCALE: Record<Species, number> = {
+  palm: SCALE.coconutPalm.min / 6.5,
+  palmLow: SCALE.coconutPalm.min / 7,
+  broadleaf: 1.5,
+  roundTree: 1.6,
+  pine: SCALE.norfolkPine.min / 11,
+  bush: 1.1,
+};
+
 const FLORA: Record<Flora, { density: Density; pick: (cls: number, nearCoast: boolean, near: boolean, rng: Rng) => Species }> = {
   tropical: {
-    density: { [LandClass.FOREST]: 1.6, [LandClass.SCRUB]: 0.5, [LandClass.GRASS]: 0.18, [LandClass.PARK]: 0.5, [LandClass.SAND]: 0.7, [LandClass.URBAN]: 0.15 },
+    density: { [LandClass.FOREST]: 1.2, [LandClass.SCRUB]: 0.4, [LandClass.GRASS]: 0.12, [LandClass.PARK]: 0.35, [LandClass.SAND]: 0.5, [LandClass.URBAN]: 0.1 },
     pick: (cls, coast, near, rng) =>
       coast || cls === LandClass.SAND ? (near ? 'palm' : 'palmLow') : cls === LandClass.SCRUB ? (rng() < 0.6 ? 'bush' : 'roundTree') : rng() < 0.25 ? 'palmLow' : 'roundTree',
   },
   atoll: {
-    // Motus are only a few units wide at game scale: pack palms densely so the ring reads as green.
-    density: { [LandClass.FOREST]: 28, [LandClass.SCRUB]: 22, [LandClass.GRASS]: 22, [LandClass.PARK]: 15, [LandClass.SAND]: 24, [LandClass.URBAN]: 5 },
+    density: { [LandClass.FOREST]: 2.5, [LandClass.SCRUB]: 2, [LandClass.GRASS]: 2, [LandClass.PARK]: 1.2, [LandClass.SAND]: 1.6, [LandClass.URBAN]: 0.5 },
     pick: (_c, _coast, near, rng) => (near ? 'palm' : rng() < 0.85 ? 'palmLow' : 'bush'),
   },
   temperate: {
-    density: { [LandClass.FOREST]: 1.4, [LandClass.SCRUB]: 0.6, [LandClass.GRASS]: 0.2, [LandClass.PARK]: 0.7, [LandClass.SAND]: 0, [LandClass.URBAN]: 0.12 },
+    density: { [LandClass.FOREST]: 1.0, [LandClass.SCRUB]: 0.4, [LandClass.GRASS]: 0.12, [LandClass.PARK]: 0.5, [LandClass.SAND]: 0, [LandClass.URBAN]: 0.08 },
     pick: (cls, _coast, near, rng) => (cls === LandClass.SCRUB ? 'bush' : near && rng() < 0.6 ? 'broadleaf' : 'roundTree'),
   },
   norfolk: {
-    density: { [LandClass.FOREST]: 7, [LandClass.SCRUB]: 1.5, [LandClass.GRASS]: 2.2, [LandClass.PARK]: 3, [LandClass.SAND]: 0.05, [LandClass.URBAN]: 1.2 },
+    density: { [LandClass.FOREST]: 1.4, [LandClass.SCRUB]: 0.4, [LandClass.GRASS]: 0.25, [LandClass.PARK]: 0.4, [LandClass.SAND]: 0.01, [LandClass.URBAN]: 0.2 },
     pick: (cls, _coast, _near, rng) => (cls === LandClass.SCRUB ? 'bush' : rng() < 0.7 ? 'pine' : 'roundTree'),
   },
 };
 
-/**
- * Scatter plants over the island from its land classes. Deterministic.
- * `scale` sizes plants to the island (props are authored ~1 unit = 1 m).
- */
-export function scatterVegetation(data: IslandData, flora: Flora, opts: { seed: number; max: number; scale: number; nearRadius: number }): Plant[] {
-  const rng = seededRandom(opts.seed);
+export interface ScatterOptions {
+  seed: number;
+  /** Most plants this tile may hold (the density is thinned evenly beyond it). */
+  max: number;
+  /** Full-detail plants only near this island-local point. */
+  near: { x: number; z: number; r: number };
+  height: (x: number, z: number) => number;
+}
+
+/** Scatter plants over one tile from its land classes (island-local metres). Deterministic per tile. */
+export function scatterTile(grid: NodeGrid, flora: Flora, o: ScatterOptions): Plant[] {
+  const rng = seededRandom(o.seed);
   const { density, pick } = FLORA[flora];
-  const grid = data.coarse;
+  const cell = grid.cell;
+  const area = cell * cell;
+  let expectedTotal = 0;
+  for (let k = 0; k < grid.classes.length; k++) expectedTotal += ((density[grid.classes[k]!] ?? 0) * area) / 100;
+  const thin = Math.min(1, o.max / Math.max(1, expectedTotal));
   const out: Plant[] = [];
-  const area = grid.cell * grid.cell;
-  const fine = data.fine;
-  for (let j = 0; j < grid.h; j++) {
-    for (let i = 0; i < grid.w; i++) {
-      const x = grid.x0 + (i + rng()) * grid.cell;
-      const z = grid.z0 + (j + rng()) * grid.cell;
-      const cls = data.classAt(x, z);
-      const d = density[cls] ?? 0;
-      // Expected count in this cell; finer grid cells inside the walkable zone get the same density.
-      let expected = (d * area) / 100;
-      if (fine.contains(x, z)) expected *= 1.15;
+  for (let j = 0; j < grid.h - 1; j++) {
+    for (let i = 0; i < grid.w - 1; i++) {
+      const d = density[grid.classes[j * grid.w + i]!] ?? 0;
+      if (!d) continue;
+      const expected = ((d * area) / 100) * thin;
       let n = Math.floor(expected) + (rng() < expected % 1 ? 1 : 0);
       while (n-- > 0) {
-        const px = grid.x0 + (i + rng()) * grid.cell;
-        const pz = grid.z0 + (j + rng()) * grid.cell;
-        let h = data.height(px, pz);
-        const pcls = data.classAt(px, pz);
+        const px = grid.x0 + (i + rng()) * cell;
+        const pz = grid.z0 + (j + rng()) * cell;
+        let h = o.height(px, pz);
+        const pcls = grid.classAt(px, pz);
         if (flora === 'atoll') {
-          // Motus are one or two cells wide, so interpolated height dips toward the sea:
-          // trust the land class instead and keep plants just above the waterline.
           if (pcls < LandClass.SAND || pcls > LandClass.PARK) continue;
-          h = Math.max(h, 0.55);
+          h = Math.max(h, 0.8);
         } else {
-          if (h < 0.45) continue;
-          const slope = Math.abs(data.height(px + 1, pz) - h) + Math.abs(data.height(px, pz + 1) - h);
-          if (slope > 1.4) continue;
+          if (h < 0.8) continue;
+          const slope = Math.abs(o.height(px + 2, pz) - h) + Math.abs(o.height(px, pz + 2) - h);
+          if (slope > 2.6) continue;
         }
-        const coast = data.height(px + 3, pz) < 0.2 || data.height(px - 3, pz) < 0.2 || data.height(px, pz + 3) < 0.2 || data.height(px, pz - 3) < 0.2;
-        const near = Math.hypot(px, pz) < opts.nearRadius;
-        out.push({ species: pick(pcls, coast, near, rng), x: px, y: h - 0.15, z: pz, scale: opts.scale * (0.75 + rng() * 0.5), rot: rng() * Math.PI * 2 });
+        const coast = o.height(px + 12, pz) < 0.2 || o.height(px - 12, pz) < 0.2 || o.height(px, pz + 12) < 0.2 || o.height(px, pz - 12) < 0.2;
+        const near = Math.hypot(px - o.near.x, pz - o.near.z) < o.near.r;
+        const species = pick(pcls, coast, near, rng);
+        out.push({ species, x: px, y: h - 0.2, z: pz, scale: SPECIES_SCALE[species] * (0.8 + rng() * 0.45), rot: rng() * Math.PI * 2 });
       }
     }
   }
-  // Over budget: keep (up to half the budget) near the port, thin the rest evenly.
-  let result = out;
-  if (out.length > opts.max) {
-    const near = out.filter((p) => Math.hypot(p.x, p.z) < opts.nearRadius).slice(0, Math.floor(opts.max * 0.5));
-    const far = out.filter((p) => Math.hypot(p.x, p.z) >= opts.nearRadius);
-    const keep = (opts.max - near.length) / Math.max(1, far.length);
-    result = near.concat(far.filter(() => rng() < keep));
-  }
   // The full palm is ~17× the low one: only the closest few hundred get it.
-  const full = result.filter((p) => p.species === 'palm').sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  const full = out.filter((p) => p.species === 'palm').sort((a, b) => Math.hypot(a.x - o.near.x, a.z - o.near.z) - Math.hypot(b.x - o.near.x, b.z - o.near.z));
   for (const p of full.slice(MAX_FULL_PALMS)) p.species = 'palmLow';
-  return result;
+  return out;
 }
 
-const MAX_FULL_PALMS = 450;
+const MAX_FULL_PALMS = 300;

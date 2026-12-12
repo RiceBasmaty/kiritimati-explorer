@@ -101,13 +101,18 @@ export const CAMERA = {
 } as const;
 
 export const WORLD = {
-  /** The ocean mesh must extend past the time-of-day fog far distance. */
-  OCEAN_SIZE: 1800,
-  /** Islands load inside this distance and unload beyond UNLOAD. */
-  ISLAND_LOAD_RADIUS: 950,
-  ISLAND_UNLOAD_RADIUS: 1250,
-  /** A place is "sighted" (named on the chart) within this distance of its coast. */
-  SIGHTING_RANGE: 420,
+  /** The ocean mesh must extend past the time-of-day fog far distance (metres). */
+  OCEAN_SIZE: 30000,
+  /** Top-down depth map around the camera focus (shallows, reefs, foam line), metres per side. */
+  SEABED_SIZE: 4000,
+  /** Places load inside this distance of their coast and unload beyond UNLOAD (metres). */
+  ISLAND_LOAD_RADIUS: 16000,
+  ISLAND_UNLOAD_RADIUS: 21000,
+  /** A place is "sighted" (named on the chart) within this distance of its coast (metres). */
+  SIGHTING_RANGE: 9000,
+  /** Floating origin: the render origin re-centres on the boat beyond this distance (metres), snapped to this grid. */
+  ORIGIN_RECENTRE: 2000,
+  ORIGIN_SNAP: 1000,
   /** Swell is damped in sheltered water near land (multiplier). */
   SHELTERED_SWELL: 0.35,
 } as const;

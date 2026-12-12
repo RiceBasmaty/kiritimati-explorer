@@ -99,6 +99,8 @@ export function stepBoat(
   dt: number,
   colliders: readonly Collider[] = [],
   p: BoatParams = BOAT,
+  /** Time-lapse: world metres per metre sailed. Only the displacement is scaled; the boat's dynamics are untouched. */
+  travel = 1,
 ): StepResult {
   // --- Sail setting
   s.sail = clamp(s.sail + clamp(input.sail, -1, 1) * p.SAIL_RATE * dt, 0, 1);
@@ -136,8 +138,8 @@ export function stepBoat(
   s.vx = nfx * fwd + -nfz * lat;
   s.vz = nfz * fwd + nfx * lat;
 
-  s.x += s.vx * dt;
-  s.z += s.vz * dt;
+  s.x += s.vx * dt * travel;
+  s.z += s.vz * dt * travel;
 
   // --- Collisions
   let impactSpeed = 0;

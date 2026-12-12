@@ -2,12 +2,13 @@
  * Contract between the world and an island module.
  *
  * An island module builds its scene around the local origin; the loader places
- * it at the place's `gamePos`. Everything an island needs comes from
+ * it at the place's world position (`place.pos`, game metres). Everything an island needs comes from
  * `places.json` plus its own module, so adding a place never touches engine code.
  */
 import type * as THREE from 'three';
 import type { Place } from '../data/places';
 import type { Collider } from '../world/colliders';
+import type { TileStreamer } from './real';
 
 export interface SpawnPoint {
   /** World-space position and heading (radians, 0 = north, clockwise). */
@@ -48,14 +49,18 @@ export interface IslandInstance {
   readonly spawn?: SpawnPoint;
   /** One-shot zones (see Trigger). */
   readonly triggers?: readonly Trigger[];
-  /** Per-frame animation hook (flags, people, smoke…). Optional. */
-  update?(dt: number, time: number): void;
+  /** Tile streamer of a baked place (stats, change tracking). */
+  readonly streamer?: TileStreamer;
+  /** Terrain height at a world position, if the place has height data there (else undefined). */
+  groundAt?(x: number, z: number): number | undefined;
+  /** Per-frame hook: streaming around the player (world x/z) and animation. Optional. */
+  update?(dt: number, time: number, focusX?: number, focusZ?: number): void;
   dispose(): void;
 }
 
 export interface IslandBuildContext {
   place: Place;
-  /** World origin of this place: `place.gamePos`. */
+  /** World origin of this place: `place.pos` (game metres). */
   originX: number;
   originZ: number;
   heightAt: (x: number, z: number) => number;

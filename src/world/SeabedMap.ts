@@ -75,13 +75,14 @@ export class SeabedMap {
   }
 
   /** Returns true if it re-rendered (callers must re-bind the texture). */
-  update(renderer: THREE.WebGLRenderer, scene: THREE.Scene, focusX: number, focusZ: number): boolean {
+  /** Call while the scene is shifted by the render origin (ox, oz); focus is in world metres. */
+  update(renderer: THREE.WebGLRenderer, scene: THREE.Scene, focusX: number, focusZ: number, ox = 0, oz = 0): boolean {
     const moved = Math.hypot(focusX - this.center.x, focusZ - this.center.y) > this.size * 0.2;
     if (!this.dirty && !moved) return false;
     this.dirty = false;
     this.center.set(Math.round(focusX), Math.round(focusZ));
-    this.camera.position.set(this.center.x, 200, this.center.y);
-    this.camera.lookAt(this.center.x, 0, this.center.y);
+    this.camera.position.set(this.center.x - ox, 200, this.center.y - oz);
+    this.camera.lookAt(this.center.x - ox, 0, this.center.y - oz);
     this.camera.updateMatrixWorld();
 
     const prevTarget = renderer.getRenderTarget();

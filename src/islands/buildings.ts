@@ -12,7 +12,10 @@
 import * as THREE from 'three';
 import { stylisedMaterial } from '../style/materials';
 import { shade } from '../style/palette';
-import type { BuildingRecord, IslandData } from '../world/worldData';
+import { mid, SCALE } from '../core/scale';
+import type { BuildingRecord } from '../world/placeData';
+
+const STOREY = mid(SCALE.storey);
 
 export const BuildingStyle = { GLASS_TOWER: 0, SANDSTONE: 1, RES_BLOCK: 2, TERRACE: 3, WAREHOUSE: 4 } as const;
 export const RoofShape = { FLAT: 0, GABLED: 1, HIPPED: 2 } as const;
@@ -31,21 +34,21 @@ const FACADES: Record<number, Facade> = {
     walls: [shade('glass', 0.95, 'whitewash', 0.25), shade('glass', 0.82, 'skyTop', 0.2), shade('rock', 1.0, 'glass', 0.45), shade('whitewash', 0.9, 'glass', 0.35)],
     band: shade('glass', 0.62, 'ink', 0.25),
     roofs: [shade('rock', 0.9), shade('whitewash', 0.8)],
-    bandH: 1.0,
+    bandH: STOREY * 1.0,
     window: 0.55,
   },
   [BuildingStyle.SANDSTONE]: {
     walls: [shade('sand', 0.92, 'timber', 0.18), shade('sand', 0.98, 'roofRed', 0.08), shade('sand', 0.86, 'rock', 0.2)],
     band: shade('sand', 0.62, 'ink', 0.15),
     roofs: [shade('rock', 0.75, 'glass', 0.15), shade('roofRed', 0.7, 'rock', 0.4)],
-    bandH: 1.2,
+    bandH: STOREY * 1.15,
     window: 0.35,
   },
   [BuildingStyle.RES_BLOCK]: {
     walls: [shade('whitewash', 0.96), shade('sand', 1.0, 'whitewash', 0.5), shade('whitewash', 0.9, 'rock', 0.2), shade('sand', 0.94, 'roofRed', 0.12)],
     band: shade('glass', 0.7, 'ink', 0.2),
     roofs: [shade('rock', 0.85), shade('roofRed', 0.82)],
-    bandH: 1.1,
+    bandH: STOREY,
     window: 0.4,
   },
   [BuildingStyle.TERRACE]: {
@@ -135,7 +138,7 @@ function walls(ch: Chunk, pts: Array<[number, number]>, y0: number, y1: number, 
     const len = Math.hypot(bx - ax, bz - az);
     if (len < 1e-3) continue;
     // Window bands only on edges long enough to read; first band is the ground floor.
-    if (f && f.bandH > 0 && len > 0.6 && y1 - y0 > f.bandH * 1.6) {
+    if (f && f.bandH > 0 && len > 4 && y1 - y0 > f.bandH * 1.6) {
       let y = y0;
       const top = y1 - f.bandH * 0.35;
       ch.quad([ax, y, az, bx, y, bz, bx, y + f.bandH, bz, ax, y + f.bandH, az], wall);
@@ -178,7 +181,7 @@ function pitchedRoof(ch: Chunk, pts: Array<[number, number]>, y: number, roof: n
   const [a, b, cc, d] = l01 >= l12 ? [p0, p1, p2, p3] : [p1, p2, p3, p0];
   const short = Math.min(l01, l12);
   const long = Math.max(l01, l12);
-  const rise = Math.min(short * 0.45, 2.2);
+  const rise = Math.min(short * 0.4, 5);
   const mAD = [(a[0] + d[0]) / 2, (a[1] + d[1]) / 2];
   const mBC = [(b[0] + cc[0]) / 2, (b[1] + cc[1]) / 2];
   // Ridge ends, pulled in for a hip roof.
@@ -202,15 +205,17 @@ function pitchedRoof(ch: Chunk, pts: Array<[number, number]>, y: number, roof: n
 }
 
 export interface CityOptions {
-  /** Chunk size in game units (frustum culling granularity). */
+  /** Chunk size in metres (frustum culling granularity). */
   chunk?: number;
+  /** Ground height (metres) at an x/z of the records' frame. */
+  height: (x: number, z: number) => number;
   /** Skip buildings whose centre is inside one of these circles (island-local). */
   exclude?: Array<{ x: number; z: number; r: number }>;
 }
 
-/** Build all baked buildings of an island into chunked meshes (island-local coordinates). */
-export function buildCity(data: IslandData, opts: CityOptions = {}): { group: THREE.Group; stats: { full: number; massing: number; triangles: number } } {
-  const size = opts.chunk ?? 120;
+/** Build baked buildings (one tile's, island-local metres) into chunked meshes. */
+export function buildCity(records: readonly BuildingRecord[], opts: CityOptions): { group: THREE.Group; stats: { full: number; massing: number; triangles: number } } {
+  const size = opts.chunk ?? 512;
   const full = new Map<string, Chunk>();
   const mass = new Map<string, Chunk>();
   const get = (m: Map<string, Chunk>, x: number, z: number): Chunk => {
@@ -220,7 +225,7 @@ export function buildCity(data: IslandData, opts: CityOptions = {}): { group: TH
     return c;
   };
   const stats = { full: 0, massing: 0, triangles: 0 };
-  for (const rec of data.buildings()) addBuilding(rec);
+  for (const rec of records) addBuilding(rec);
 
   function addBuilding(rec: BuildingRecord): void {
     if (rec.points.length < 3 || rec.height <= 0) return;
@@ -233,7 +238,7 @@ export function buildCity(data: IslandData, opts: CityOptions = {}): { group: TH
     if (opts.exclude?.some((e) => Math.hypot(cx - e.x, cz - e.z) < e.r)) return;
     let lo = Infinity, sum = 0;
     for (const [x, z] of pts) {
-      const h = data.height(x, z);
+      const h = opts.height(x, z);
       lo = Math.min(lo, h);
       sum += h;
     }
@@ -266,13 +271,16 @@ export function buildCity(data: IslandData, opts: CityOptions = {}): { group: TH
   for (const [k, c] of full) {
     const m = c.build(`city:${k}`, true);
     if (m) {
-      m.userData['cullDistance'] = 520;
+      m.userData['cullDistance'] = 3200;
       group.add(m);
     }
   }
   for (const [k, c] of mass) {
     const m = c.build(`massing:${k}`, false);
-    if (m) group.add(m);
+    if (m) {
+      m.userData['cullDistance'] = 9000;
+      group.add(m);
+    }
   }
   group.traverse((o) => {
     if (o instanceof THREE.Mesh) stats.triangles += (o.geometry as THREE.BufferGeometry).getAttribute('position').count / 3;

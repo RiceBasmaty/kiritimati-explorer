@@ -15,6 +15,8 @@ export interface HudData {
   pointOfSail: PointOfSail;
   efficiency: number;
   next: { name: string; bearing: number; distanceNm: number } | null;
+  /** Time-lapse multiplier (1 near land); shown beside the heading when active. */
+  timeLapse?: number;
 }
 
 const TICKS = Array.from({ length: 36 }, (_, i) => {
@@ -112,7 +114,9 @@ export class Hud {
     setText(this.speed, d.speedKnots.toFixed(1));
     setText(this.pos, d.pointOfSail);
     this.pos.dataset['quality'] = d.efficiency > 0.75 ? 'good' : d.efficiency > 0.3 ? 'ok' : 'poor';
-    setText(this.headingLabel, `HDG ${String(Math.round((hDeg + 360) % 360)).padStart(3, '0')}°`);
+    const lapse = d.timeLapse ?? 1;
+    const lapseText = lapse < 1.05 ? '' : ` · time ×${lapse < 10 ? lapse.toFixed(1) : Math.round(lapse)}`;
+    setText(this.headingLabel, `HDG ${String(Math.round((hDeg + 360) % 360)).padStart(3, '0')}°${lapseText}`);
     setText(this.sailLabel, d.sail < 0.02 ? 'Sail furled' : d.sail > 0.98 ? 'Full sail' : `Sail ${Math.round(d.sail * 100)}%`);
     const nextText = d.next
       ? `Next · <strong>${escapeHtml(d.next.name)}</strong> · ${String(Math.round(d.next.bearing)).padStart(3, '0')}° · ${Math.round(d.next.distanceNm).toLocaleString()} nm`

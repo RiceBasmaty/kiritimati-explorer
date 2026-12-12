@@ -39,7 +39,7 @@ export interface IslandLoaderOptions {
   loadRadius: number;
   unloadRadius: number;
   heightAt: (x: number, z: number) => number;
-  /** Extent of a place around its gamePos (from the chart index); load/unload distances are measured from it. */
+  /** Extent of a place around its position (from the chart index); load/unload distances are measured from it. */
   radiusOf?: (id: string) => number;
   onChange?: () => void;
 }
@@ -73,7 +73,7 @@ export class IslandLoader {
 
   update(dt: number, time: number, x: number, z: number): void {
     for (const place of this.places) {
-      const d = Math.hypot(place.gamePos[0] - x, place.gamePos[1] - z) - (this.opts.radiusOf?.(place.id) ?? 0);
+      const d = Math.hypot(place.pos[0] - x, place.pos[1] - z) - (this.opts.radiusOf?.(place.id) ?? 0);
       const slot = this.slots.get(place.id);
       if (!slot && d < this.opts.loadRadius) {
         const p = this.load(place);
@@ -82,7 +82,17 @@ export class IslandLoader {
       }
       else if (slot && d > this.opts.unloadRadius) this.unload(place.id);
     }
-    for (const slot of this.slots.values()) if (slot.status === 'loaded') slot.instance.update?.(dt, time);
+    let dirty = false;
+    for (const slot of this.slots.values()) {
+      if (slot.status !== 'loaded') continue;
+      slot.instance.update?.(dt, time, x, z);
+      const st = slot.instance.streamer;
+      if (st?.dirty) {
+        st.dirty = false;
+        dirty = true;
+      }
+    }
+    if (dirty) this.opts.onChange?.();
   }
 
   private async load(place: Place): Promise<IslandInstance | null> {
@@ -93,8 +103,8 @@ export class IslandLoader {
       const builder = loader ? (await loader()).build : place.geo ? buildFromBakedData : buildPlaceholder;
       const instance = await builder({
         place,
-        originX: place.gamePos[0],
-        originZ: place.gamePos[1],
+        originX: place.pos[0],
+        originZ: place.pos[1],
         heightAt: this.opts.heightAt,
       });
       const current = this.slots.get(place.id);
@@ -136,9 +146,27 @@ export class IslandLoader {
     while (this.pending.size) await Promise.allSettled([...this.pending]);
   }
 
+  /** Highest terrain height among loaded places at a world position (undefined over open sea). */
+  groundAt(x: number, z: number): number | undefined {
+    let h: number | undefined;
+    for (const s of this.slots.values()) {
+      if (s.status !== 'loaded' || !s.instance.groundAt) continue;
+      const v = s.instance.groundAt(x, z);
+      if (v !== undefined && (h === undefined || v > h)) h = v;
+    }
+    return h;
+  }
+
   /** World centres of loaded islands (for birds and other ambient life). */
   loadedCentres(): Array<{ x: number; z: number }> {
-    return this.places.filter((p) => this.slots.get(p.id)?.status === 'loaded').map((p) => ({ x: p.gamePos[0], z: p.gamePos[1] }));
+    return this.places.filter((p) => this.slots.get(p.id)?.status === 'loaded').map((p) => ({ x: p.pos[0], z: p.pos[1] }));
+  }
+
+  /** Streaming stats per loaded place (debug panel, performance report). */
+  tileStats(): Record<string, { L0: number; L1: number; detail: number; bytes: number }> {
+    const out: Record<string, { L0: number; L1: number; detail: number; bytes: number }> = {};
+    for (const [id, s] of this.slots) if (s.status === 'loaded' && s.instance.streamer) out[id] = s.instance.streamer.stats();
+    return out;
   }
 
   loadedIds(): string[] {

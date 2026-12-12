@@ -20,7 +20,7 @@ export interface TimeOfDay {
   hemiIntensity: number;
   skyTop: Token;
   skyHorizon: Token;
-  /** Fog distances (world units). Fog colour is always the sky horizon. */
+  /** Fog distances (metres; far ≈ WORLD.SIGHTING_RANGE so places emerge as they are sighted). Fog colour is always the sky horizon. */
   fogNear: number;
   fogFar: number;
   shadowTint: Token;
@@ -42,8 +42,8 @@ export const GOLDEN_HOUR: TimeOfDay = {
   hemiIntensity: 1.5,
   skyTop: 'skyTop',
   skyHorizon: 'skyHorizon',
-  fogNear: 140,
-  fogFar: 780,
+  fogNear: 1200,
+  fogFar: 9000,
   shadowTint: 'shadowTint',
   shadowTintStrength: 0.45,
   rimStrength: 0.35,

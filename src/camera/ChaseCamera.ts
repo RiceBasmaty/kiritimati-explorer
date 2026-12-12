@@ -17,7 +17,7 @@ export interface CameraPose {
   fov?: number;
   /** Camera up vector (default +y); needed for a straight-down view. */
   up?: THREE.Vector3Like;
-  /** Far clip plane override (default 2500). */
+  /** Far clip plane override (default 20000 m). */
   far?: number;
 }
 
@@ -39,7 +39,7 @@ export class ChaseCamera {
   private initialised = false;
 
   constructor(private readonly dom: HTMLElement) {
-    this.camera = new THREE.PerspectiveCamera(CAMERA.FOV, 1, 0.5, 2500);
+    this.camera = new THREE.PerspectiveCamera(CAMERA.FOV, 1, 0.5, 20000);
     dom.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointerup', this.onUp);
     window.addEventListener('pointermove', this.onMove);
@@ -99,7 +99,7 @@ export class ChaseCamera {
       if (o.up) this.camera.up.set(o.up.x, o.up.y, o.up.z);
       else this.camera.up.set(0, 1, 0);
       this.camera.lookAt(o.target.x, o.target.y, o.target.z);
-      const far = o.far ?? 2500;
+      const far = o.far ?? 20000;
       if ((o.fov && this.camera.fov !== o.fov) || this.camera.far !== far) {
         if (o.fov) this.camera.fov = o.fov;
         this.camera.far = far;

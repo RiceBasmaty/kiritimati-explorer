@@ -117,10 +117,10 @@
               151.2151,
               -33.8568
             ],
-            "radiusM": 400,
+            "radiusM": 300,
             "rate": 1,
             "mode": "cap",
-            "edgeM": 300
+            "edgeM": 200
           },
           {
             "id": "harbour-bridge",
@@ -128,10 +128,10 @@
               151.2107,
               -33.8523
             ],
-            "radiusM": 400,
+            "radiusM": 300,
             "rate": 1,
             "mode": "cap",
-            "edgeM": 300
+            "edgeM": 200
           },
           {
             "id": "fort-denison",
@@ -139,10 +139,10 @@
               151.2256,
               -33.8549
             ],
-            "radiusM": 400,
+            "radiusM": 300,
             "rate": 1,
             "mode": "cap",
-            "edgeM": 300
+            "edgeM": 200
           },
           {
             "id": "hornby-light",
@@ -150,10 +150,10 @@
               151.2878,
               -33.8338
             ],
-            "radiusM": 400,
+            "radiusM": 300,
             "rate": 1,
             "mode": "cap",
-            "edgeM": 300
+            "edgeM": 200
           },
           {
             "id": "circular-quay",
@@ -161,21 +161,21 @@
               151.2105,
               -33.8606
             ],
-            "radiusM": 400,
+            "radiusM": 300,
             "rate": 1,
             "mode": "cap",
-            "edgeM": 300
+            "edgeM": 200
           },
           {
             "id": "harbour-stretch",
             "lonLat": [
-              151.243,
-              -33.846
+              151.258,
+              -33.845
             ],
-            "radiusM": 4200,
-            "rate": 3.5,
+            "radiusM": 4600,
+            "rate": 4.0,
             "mode": "floor",
-            "edgeM": 1200
+            "edgeM": 1000
           }
         ],
         "landRadiusM": 9400

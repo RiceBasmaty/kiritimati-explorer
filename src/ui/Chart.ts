@@ -11,7 +11,7 @@
  */
 import type { Place } from '../data/places';
 import { color, shade, type Token } from '../style/palette';
-import type { ChartGeo } from '../world/chartGeo';
+import type { GeoMap } from '../world/chartGeo';
 import { kmToNauticalMiles, distanceKm, toLon180 } from '../world/geo';
 import type { ChartData } from '../world/worldData';
 
@@ -79,7 +79,7 @@ export class ChartRenderer {
   constructor(
     data: ChartData,
     private readonly places: readonly Place[],
-    private readonly geo: ChartGeo,
+    private readonly geo: GeoMap,
   ) {
     this.paths = new ChartPaths(data);
   }
@@ -134,7 +134,7 @@ export class ChartRenderer {
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       this.places.forEach((p, i) => {
-        const [sx, sy] = toScreen(p.gamePos[0], p.gamePos[1]);
+        const [sx, sy] = toScreen(p.pos[0], p.pos[1]);
         if (i === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
       });
@@ -163,7 +163,7 @@ export class ChartRenderer {
     }
 
     // Places.
-    for (const p of this.places) this.placeMark(ctx, p, toScreen(p.gamePos[0], p.gamePos[1]), f, o.labels);
+    for (const p of this.places) this.placeMark(ctx, p, toScreen(p.pos[0], p.pos[1]), f, o.labels);
 
     // Waypoint and the course line to it.
     if (f.waypoint) {
@@ -370,7 +370,7 @@ export function compassPoint(deg: number): string {
 }
 
 /** Bearing (degrees) and distance (nautical miles) between two world points, through the chart mapping. */
-export function bearingDistance(geo: ChartGeo, ax: number, az: number, bx: number, bz: number): { bearing: number; nm: number } {
+export function bearingDistance(geo: GeoMap, ax: number, az: number, bx: number, bz: number): { bearing: number; nm: number } {
   const bearing = ((Math.atan2(bx - ax, -(bz - az)) * 180) / Math.PI + 360) % 360;
   const nm = kmToNauticalMiles(distanceKm(geo.toLonLat(ax, az), geo.toLonLat(bx, bz)));
   return { bearing, nm };
@@ -394,7 +394,7 @@ export class Chart {
   constructor(
     parent: HTMLElement,
     private readonly renderer: ChartRenderer,
-    private readonly geo: ChartGeo,
+    private readonly geo: GeoMap,
     private readonly bounds: { x0: number; z0: number; x1: number; z1: number },
     private readonly onWaypoint: (w: { x: number; z: number } | null) => void,
   ) {

@@ -18,11 +18,13 @@ import { DebugPanel } from '../ui/DebugPanel';
 import { Hud } from '../ui/Hud';
 import { TitleScreen } from '../ui/TitleScreen';
 import { Birds } from '../world/Birds';
-import { distanceKm, kmToNauticalMiles, vectorToHeading } from '../world/geo';
 import { IslandLoader } from '../world/IslandLoader';
 import { Ocean } from '../world/Ocean';
 import { type ChartData, loadChart } from '../world/worldData';
-import { ChartGeo } from '../world/chartGeo';
+import { ChartGeo, type GeoMap, warpGeo } from '../world/chartGeo';
+import { Warp } from '../geo/warp';
+import { inflate } from '../world/placeData';
+import { ShoreField, TimeLapse } from '../world/timeLapse';
 import { bearingDistance, Chart, type ChartFrame, ChartRenderer, Minimap } from '../ui/Chart';
 import { settings } from './Settings';
 import { SeabedMap } from '../world/SeabedMap';
@@ -36,7 +38,8 @@ import { damp } from './math';
 import { AdaptiveQuality, type QualityLevel } from './Quality';
 import { StateMachine } from './StateMachine';
 
-const ARRIVAL_RADIUS = 70;
+/** Landfall: within this distance of a place's port anchor (metres). */
+const ARRIVAL_RADIUS = 3000;
 
 export interface GameOptions {
   debug?: boolean;
@@ -93,7 +96,14 @@ export class Game {
   /** Wake trail for the chart, flattened [x, z, …]. */
   private trail: number[] = [];
   private waypoint: { x: number; z: number } | null = null;
-  private readonly chartGeo = new ChartGeo(PLACES.map((p) => ({ x: p.gamePos[0], z: p.gamePos[1], lon360: p.lon360, lat: p.lat })));
+  /** World ↔ lon/lat: the runtime warp once loaded (exact 1:1 in port zones), an affine fit of the anchors before. */
+  private chartGeo: GeoMap = new ChartGeo(PLACES.map((p) => ({ x: p.pos[0], z: p.pos[1], lon360: p.lon360, lat: p.lat })), 99000);
+  warp: Warp | null = null;
+  timeLapse: TimeLapse | null = null;
+  /** Current time-lapse multiplier (game metres per metre sailed). */
+  lapse = 1;
+  /** Floating origin: the scene is rendered relative to this point (world metres). */
+  readonly origin = { x: 0, z: 0 };
   private chart: Chart | null = null;
   private minimap: Minimap | null = null;
   private near: string | null = null;
@@ -121,7 +131,7 @@ export class Game {
 
     this.sky = new Sky(this.scene, this.timeOfDay);
     this.lighting = new Lighting(this.scene, this.timeOfDay);
-    this.seabed = new SeabedMap(WORLD.OCEAN_SIZE, q.seabedResolution);
+    this.seabed = new SeabedMap(WORLD.SEABED_SIZE, q.seabedResolution);
     this.ocean = new Ocean(q, this.timeOfDay, this.seabed, this.sky.sunDir);
     this.scene.add(this.ocean.mesh, this.birds.group);
 
@@ -165,14 +175,31 @@ export class Game {
 
   async init(): Promise<void> {
     const start = PLACES[0]!;
-    this.chartData = await loadChart().catch((e: unknown) => {
-      console.warn('[world] chart index unavailable', e);
-      return null;
-    });
+    const [chart, warp, shore] = await Promise.all([
+      loadChart().catch((e: unknown) => {
+        console.warn('[world] chart index unavailable', e);
+        return null;
+      }),
+      Warp.load().catch((e: unknown) => {
+        console.warn('[world] warp unavailable', e);
+        return null;
+      }),
+      ShoreField.load(inflate).catch((e: unknown) => {
+        console.warn('[world] shore field unavailable: no time-lapse', e);
+        return null;
+      }),
+    ]);
+    this.chartData = chart;
+    if (warp) {
+      this.warp = warp;
+      this.chartGeo = warpGeo(warp);
+      if (shore) this.timeLapse = new TimeLapse(shore, PLACES, (id, lon, lat) => warp.byId.get(id)!.realToGame(lon, lat));
+    }
     if (this.chartData) this.createChart(this.chartData);
     const island = await this.islands.ensure(start);
-    const spawn = island?.spawn ?? { x: start.gamePos[0], z: start.gamePos[1], heading: Math.PI / 2 };
+    const spawn = island?.spawn ?? { x: start.pos[0], z: start.pos[1], heading: Math.PI / 2 };
     this.boat.place(spawn.x, spawn.z, spawn.heading);
+    this.recentre(spawn.x, spawn.z, true);
     this.reached.add(start.id);
     this.sighted.add(start.id);
     this.states.transition('SAILING');
@@ -232,7 +259,8 @@ export class Game {
     this.wind.sample(this.time, s.x, s.z, this.windSample);
     if (this.states.state !== 'SAILING') return;
     const input = this.scriptedInput ?? (this.started ? { steer: this.input.axis('steer'), sail: this.input.axis('sail') } : { steer: 0, sail: 0 });
-    const impact = this.boat.fixedUpdate(dt, input, this.windSample, this.islands.colliders);
+    this.lapse = this.timeLapse?.at(s.x, s.z) ?? 1;
+    const impact = this.boat.fixedUpdate(dt, input, this.windSample, this.islands.colliders, this.lapse);
     if (impact > 1.5) this.events.emit('boat:collided', { speed: impact });
   }
 
@@ -244,8 +272,10 @@ export class Game {
       this.time += dt;
       const s = this.boat.state;
       this.wind.sample(this.time, s.x, s.z, this.windSample);
-      this.boat.fixedUpdate(dt, input, this.windSample, this.islands.colliders);
-      this.ocean.update(this.time, s.x, s.z);
+      this.lapse = this.timeLapse?.at(s.x, s.z) ?? 1;
+      this.boat.fixedUpdate(dt, input, this.windSample, this.islands.colliders, this.lapse);
+      this.recentre(s.x, s.z);
+      this.ocean.update(this.time, s.x, s.z, this.origin.x, this.origin.z);
       this.boat.render(1, dt, this.windSample, heightAt);
       this.recordTrail(s.x, s.z);
     }
@@ -284,7 +314,8 @@ export class Game {
         if (t.message) this.hud.showToast(t.message, 7);
       }
     }
-    this.ocean.update(this.time, pos.x, pos.z);
+    this.recentre(pos.x, pos.z);
+    this.ocean.update(this.time, pos.x, pos.z, this.origin.x, this.origin.z);
 
     this.boat.render(alpha, dt, this.windSample, heightAt);
     this.chase.update(dt, pos, this.boat.renderHeading, this.boat.state.vx, this.boat.state.vz, this.boat.roll, heightAt);
@@ -298,8 +329,19 @@ export class Game {
     const focus = this.chase.override ? new THREE.Vector3(this.chase.override.target.x, 0, this.chase.override.target.z) : pos;
     this.lighting.follow(focus);
     this.culler.update(dt, this.chase.camera.position);
-    this.seabed.update(this.renderer, this.scene, focus.x, focus.z);
+    // Floating origin: render everything relative to `origin` so float32 GPU maths
+    // stays precise hundreds of kilometres from (0, 0). The simulation stays in world metres.
+    const { x: ox, z: oz } = this.origin;
+    this.scene.position.set(-ox, 0, -oz);
+    cam.position.x -= ox;
+    cam.position.z -= oz;
+    cam.updateMatrixWorld();
+    if (this.seabed.update(this.renderer, this.scene, focus.x, focus.z, ox, oz)) this.ocean.syncSeabed(ox, oz);
     this.post.render(dt);
+    cam.position.x += ox;
+    cam.position.z += oz;
+    cam.updateMatrixWorld();
+    this.scene.position.set(0, 0, 0);
 
     const info = this.renderer.info.render;
     this.stats.frameMs += (dt * 1000 - this.stats.frameMs) * 0.05;
@@ -322,14 +364,21 @@ export class Game {
     this.input.endFrame();
   }
 
+  /** Move the render origin when the boat is far from it (snapped, so it changes rarely). */
+  private recentre(x: number, z: number, force = false): void {
+    if (!force && Math.hypot(x - this.origin.x, z - this.origin.z) < WORLD.ORIGIN_RECENTRE) return;
+    this.origin.x = Math.round(x / WORLD.ORIGIN_SNAP) * WORLD.ORIGIN_SNAP;
+    this.origin.z = Math.round(z / WORLD.ORIGIN_SNAP) * WORLD.ORIGIN_SNAP;
+  }
+
   private createChart(data: ChartData): void {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const p of PLACES) {
       const r = data.places[p.id]?.radius ?? 100;
-      x0 = Math.min(x0, p.gamePos[0] - r);
-      x1 = Math.max(x1, p.gamePos[0] + r);
-      z0 = Math.min(z0, p.gamePos[1] - r);
-      z1 = Math.max(z1, p.gamePos[1] + r);
+      x0 = Math.min(x0, p.pos[0] - r);
+      x1 = Math.max(x1, p.pos[0] + r);
+      z0 = Math.min(z0, p.pos[1] - r);
+      z1 = Math.max(z1, p.pos[1] + r);
     }
     const renderer = new ChartRenderer(data, PLACES, this.chartGeo);
     this.chart = new Chart(this.ui, renderer, this.chartGeo, { x0, z0, x1, z1 }, (w) => {
@@ -366,7 +415,7 @@ export class Game {
   /** Record the wake trail: a point every few units, thinned by half when long. */
   private recordTrail(x: number, z: number): void {
     const n = this.trail.length;
-    if (n >= 2 && Math.hypot(x - this.trail[n - 2]!, z - this.trail[n - 1]!) < 4) return;
+    if (n >= 2 && Math.hypot(x - this.trail[n - 2]!, z - this.trail[n - 1]!) < 40) return;
     this.trail.push(x, z);
     if (this.trail.length > 16000) this.trail = this.trail.filter((_, i) => i % 4 < 2);
   }
@@ -375,16 +424,16 @@ export class Game {
     for (const p of PLACES) {
       if (this.sighted.has(p.id)) continue;
       const r = this.chartData?.places[p.id]?.radius ?? 60;
-      if (Math.hypot(p.gamePos[0] - x, p.gamePos[1] - z) - r < WORLD.SIGHTING_RANGE) this.sighted.add(p.id);
+      if (Math.hypot(p.pos[0] - x, p.pos[1] - z) - r < WORLD.SIGHTING_RANGE) this.sighted.add(p.id);
     }
-    if (this.waypoint && Math.hypot(this.waypoint.x - x, this.waypoint.z - z) < 12) {
+    if (this.waypoint && Math.hypot(this.waypoint.x - x, this.waypoint.z - z) < 400) {
       this.waypoint = null;
       this.hud.showToast('Waypoint reached', 3);
     }
     let nearest: Place | null = null;
     let nearestD = Infinity;
     for (const p of PLACES) {
-      const d = Math.hypot(p.gamePos[0] - x, p.gamePos[1] - z);
+      const d = Math.hypot(p.pos[0] - x, p.pos[1] - z);
       if (d < nearestD) {
         nearestD = d;
         nearest = p;
@@ -417,15 +466,8 @@ export class Game {
       const bd = bearingDistance(this.chartGeo, s.x, s.z, this.waypoint.x, this.waypoint.z);
       nextInfo = { name: 'Waypoint', bearing: bd.bearing, distanceNm: bd.nm };
     } else if (next) {
-      const dx = next.gamePos[0] - s.x;
-      const dz = next.gamePos[1] - s.z;
-      const dGame = Math.hypot(dx, dz);
-      const idx = PLACES.indexOf(next);
-      const prev = PLACES[Math.max(0, idx - 1)]!;
-      const legGame = Math.hypot(next.gamePos[0] - prev.gamePos[0], next.gamePos[1] - prev.gamePos[1]) || 1;
-      const legKm = distanceKm(prev, next);
-      const bearing = ((vectorToHeading(dx, dz) * 180) / Math.PI + 360) % 360;
-      nextInfo = { name: next.name, bearing, distanceNm: kmToNauticalMiles(legKm * Math.min(1.5, dGame / legGame)) };
+      const bd = bearingDistance(this.chartGeo, s.x, s.z, next.pos[0], next.pos[1]);
+      nextInfo = { name: next.name, bearing: bd.bearing, distanceNm: bd.nm };
     }
     this.hud.update(dt, {
       heading: s.heading,
@@ -436,6 +478,7 @@ export class Game {
       pointOfSail: pointOfSail(twa),
       efficiency: sailEfficiency(twa),
       next: nextInfo,
+      timeLapse: this.lapse,
     });
   }
 
@@ -457,7 +500,8 @@ export class Game {
         ['state', this.states.state ?? '-'],
         ['pos', `${s.x.toFixed(0)}, ${s.z.toFixed(0)}`],
         ['heading', deg(s.heading)],
-        ['speed', `${this.boat.speed.toFixed(2)} u/s`],
+        ['speed', `${this.boat.speed.toFixed(2)} m/s × ${this.lapse.toFixed(1)}`],
+        ['origin', `${this.origin.x}, ${this.origin.z}`],
         ['wind from', `${deg(this.windSample.from)} × ${this.windSample.strength.toFixed(2)}`],
         ['twa', deg(trueWindAngle(s.heading, this.windSample.from))],
         ['swell', this.swell.toFixed(2)],

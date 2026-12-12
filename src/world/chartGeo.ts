@@ -1,14 +1,30 @@
 /**
  * Approximate world ↔ lat/long mapping for the navigation chart.
  *
- * The world is a stylised layout: places sit at approved `gamePos` values,
- * and each island has its own lens projection (see projection.ts). Between
- * islands there is no exact projection, so the chart's graticule and
- * distances use the least-squares affine fit of every place's gamePos to
- * its real lon/lat. Near each island the fit is within a few tenths of a
+ * Fallback used until public/world/warp.bin has loaded (then the exact
+ * runtime warp takes over, see warpGeo): the least-squares affine fit of
+ * every place's world position to its real lon/lat. Near each island the fit is within a few tenths of a
  * degree; it is a schematic chart, not survey data.
  */
+import type { Warp } from '../geo/warp';
 import type { LatLon } from './geo';
+
+/** World game metres ↔ real lon/lat, as the chart and HUD need it. */
+export interface GeoMap {
+  toLonLat(x: number, z: number): LatLon;
+  toWorld(lon360: number, lat: number): [number, number];
+}
+
+/** The runtime warp (exact in every place's zone, a smooth field over the ocean) as a GeoMap. */
+export function warpGeo(w: Warp): GeoMap {
+  return {
+    toLonLat(x, z) {
+      const [lon360, lat] = w.gameToReal(x, z);
+      return { lon360, lat };
+    },
+    toWorld: (lon360, lat) => w.realToGame(lon360, lat),
+  };
+}
 
 export interface Anchor {
   x: number;
@@ -17,7 +33,7 @@ export interface Anchor {
   lat: number;
 }
 
-export class ChartGeo {
+export class ChartGeo implements GeoMap {
   /** lon = a0·x + a1·z + a2, lat = b0·x + b1·z + b2 */
   private readonly a: [number, number, number];
   private readonly b: [number, number, number];

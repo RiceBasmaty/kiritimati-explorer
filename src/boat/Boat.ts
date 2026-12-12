@@ -48,9 +48,10 @@ export class Boat {
     scene.add(this.model.root, this.wake.mesh);
   }
 
-  fixedUpdate(dt: number, input: BoatInput, wind: WindSample, colliders: readonly Collider[]): number {
+  /** @param travel time-lapse: world metres covered per metre sailed (1 near land). */
+  fixedUpdate(dt: number, input: BoatInput, wind: WindSample, colliders: readonly Collider[], travel = 1): number {
     Object.assign(this.prev, this.state);
-    return stepBoat(this.state, input, wind, dt, colliders).impactSpeed;
+    return stepBoat(this.state, input, wind, dt, colliders, BOAT, travel).impactSpeed;
   }
 
   get speed(): number {

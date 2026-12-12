@@ -12,7 +12,7 @@ import { shade } from '../style/palette';
 export const BOAT_VISUAL_SCALE = 1.35;
 
 /** Hull stations from bow to stern: [z, half-beam, draft, sheer height]. */
-const STATIONS: ReadonlyArray<readonly [number, number, number, number]> = [
+export const STATIONS: ReadonlyArray<readonly [number, number, number, number]> = [
   [-3.8, 0.0, 0.3, 1.3],
   [-3.2, 0.42, 0.5, 1.12],
   [-2.3, 0.84, 0.66, 0.98],
@@ -25,7 +25,7 @@ const STATIONS: ReadonlyArray<readonly [number, number, number, number]> = [
 const STRAKES = [0, 0.06, 0.2, 0.34, 0.48, 0.62, 0.76, 0.88, 1];
 const DECK_DROP = 0.14;
 const MAST_Z = -0.9;
-const MAST_HEIGHT = 7.8;
+export const MAST_HEIGHT = 7.8;
 const BOOM_HEIGHT = 1.5;
 const BOOM_LENGTH = 4.1;
 const SAIL_ROWS = 8;

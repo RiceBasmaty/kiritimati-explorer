@@ -1,17 +1,15 @@
 /**
- * Sydney Harbour (Port Jackson) from real data.
+ * Sydney Harbour (Port Jackson) from real data, at 1:1.
  *
- * Terrain, coastline, parks and OSM building footprints are baked by
- * tools/geo (public/world/au.bin). This module adds the hand-modelled hero
- * landmarks at their real positions (projected with the island's lens, so
- * they line up with the baked coast), OSM street trees, the spawn in Sydney
- * Cove, the sheltered inner harbour and the tutorial goal at the Heads.
+ * Terrain, coastline, parks, OSM building footprints and street trees are
+ * baked by tools/geo (public/world/au/) and streamed by the tile pyramid.
+ * This module adds the hand-modelled hero landmarks at their real positions
+ * and real sizes, the spawn in Sydney Cove, the sheltered inner harbour and
+ * the tutorial goal at the Heads.
  *
- * Scale: inside the walkable zone 1 m = 0.12 units (`islandScale`), so
- * landmarks keep their real footprints and relative heights, with one
- * exception: the Harbour Bridge is stretched vertically so the deck clears
- * the boat's mast (the boat is drawn far larger than a real yacht at this
- * scale). Its plan (pylons on Dawes Point and Milsons Point) is true.
+ * The port zone is 1:1 (1 game metre = 1 real metre), so nothing is
+ * stretched: the Bridge deck stands 49 m over the water and the boat's mast
+ * (≈ 10.5 m) passes under it with a wide margin, as a real yacht does.
  */
 import * as THREE from 'three';
 import { DEG, seededRandom } from '../core/math';
@@ -19,11 +17,9 @@ import { Batch } from '../kit/batch';
 import { addFlag, addRock } from '../kit/props';
 import { shade } from '../style/palette';
 import { circleCollider } from '../world/colliders';
-import { IslandData } from '../world/worldData';
-import { buildCity } from './buildings';
+import { PlaceData } from '../world/placeData';
 import { buildRealIsland, type Decoration } from './real';
 import type { IslandBuilder, IslandBuildContext } from './types';
-import type { Plant } from './vegetation';
 
 /** Real-world anchors (lon, lat; WGS84). */
 const SITES = {
@@ -50,25 +46,18 @@ const HEIGHTS = {
   customs: 25, // VERIFY
   sydneyTower: 309,
   sydneyTowerTurret: 250, // VERIFY: base of the observation turret
+  hornby: 9, // VERIFY: Hornby Lighthouse tower height
 } as const;
 
-/** Minimum deck clearance in game units (mast ≈ 10.5 units). */
-const BRIDGE_DECK_CLEARANCE = 12.6;
-
 export const build: IslandBuilder = async (ctx) => {
-  const data = await IslandData.load('au');
-  return buildRealIsland(ctx, data, { decorate: decorateSydney, vegetation: { max: 2500, scale: 0.42 } });
+  const data = await PlaceData.load('au');
+  return buildRealIsland(ctx, data, { decorate: decorateSydney });
 };
 
-function decorateSydney(data: IslandData, root: THREE.Group, ctx: IslandBuildContext): Decoration {
-  const proj = data.projection;
-  const at = (s: { lon: number; lat: number }): [number, number] => proj.toGame(s.lon, s.lat);
-  const scaleAt = (s: { lon: number; lat: number }): number => proj.scaleAt(s.lon, s.lat);
+function decorateSydney(data: PlaceData, root: THREE.Group, ctx: IslandBuildContext): Decoration {
+  const at = (s: { lon: number; lat: number }): [number, number] => data.local(s.lon, s.lat);
+  const scaleAt = (s: { lon: number; lat: number }): number => data.scaleAt(...at(s));
   const ground = (x: number, z: number): number => Math.max(0.2, data.height(x, z));
-
-  // City from OSM footprints (hero sites were excluded at bake time).
-  const city = buildCity(data);
-  root.add(city.group);
 
   root.add(operaHouse(at(SITES.opera), scaleAt(SITES.opera), ground));
   root.add(harbourBridge(at(SITES.bridge), scaleAt(SITES.bridge)));
@@ -76,7 +65,7 @@ function decorateSydney(data: IslandData, root: THREE.Group, ctx: IslandBuildCon
   root.add(sydneyTower(at(SITES.sydneyTower), scaleAt(SITES.sydneyTower), ground));
   root.add(fortDenison(at(SITES.denison), scaleAt(SITES.denison)));
   root.add(lunaParkGate(at(SITES.lunaPark), scaleAt(SITES.lunaPark), ground));
-  root.add(hornbyLight(at(SITES.hornby), data));
+  root.add(hornbyLight(at(SITES.hornby), scaleAt(SITES.hornby), ground));
 
   const { originX: ox, originZ: oz } = ctx;
   const [dx, dz] = at(SITES.denison);
@@ -84,43 +73,27 @@ function decorateSydney(data: IslandData, root: THREE.Group, ctx: IslandBuildCon
   const [ix, iz] = at(SITES.innerHarbour);
 
   return {
-    colliders: [circleCollider(ox + dx, oz + dz, 5.5)],
-    sheltered: [{ x: ox + ix, z: oz + iz, radius: 230 }],
+    // Fort Denison: 82 × 27 m islet with its sea wall.
+    colliders: [circleCollider(ox + dx, oz + dz, 42)],
+    sheltered: [{ x: ox + ix, z: oz + iz, radius: 2000 }],
     spawn: spawnInCove(data, at(SITES.spawn), ox, oz),
     triggers: [
       {
         id: 'au:heads',
         x: ox + hx,
         z: oz + hz,
-        radius: 45,
+        radius: 400,
         message: '<strong>Through the Heads.</strong> Open Pacific ahead: the harbour tutorial is complete. Press <kbd>M</kbd> for the chart.',
       },
     ],
-    plants: streetTrees(data),
   };
 }
 
 /** Start in open water in Sydney Cove, bow to the north (toward the harbour). */
-function spawnInCove(data: IslandData, [x, z]: [number, number], ox: number, oz: number): { x: number; z: number; heading: number } {
+function spawnInCove(data: PlaceData, [x, z]: [number, number], ox: number, oz: number): { x: number; z: number; heading: number } {
   let pz = z;
-  for (let i = 0; i < 40 && data.height(x, pz) > -1.2; i++) pz -= 1;
+  for (let i = 0; i < 300 && data.height(x, pz) > -1.5; i++) pz -= 1;
   return { x: ox + x, z: oz + pz, heading: 0 };
-}
-
-/** OSM-mapped trees (parks, streets): the Botanic Garden, the Domain, Barangaroo Reserve. */
-function streetTrees(data: IslandData): Plant[] {
-  const rng = seededRandom(1788);
-  const out: Plant[] = [];
-  for (const [x, z] of data.trees()) {
-    const d = Math.hypot(x, z);
-    // Thin with distance: every tree near the harbour, a sparse fringe beyond.
-    if (d > 420 || (d > 220 && rng() > 0.35)) continue;
-    const h = data.height(x, z);
-    if (h < 0.3) continue;
-    out.push({ species: rng() < 0.45 ? 'broadleaf' : 'roundTree', x, y: h - 0.1, z, scale: 0.32 + rng() * 0.16, rot: rng() * Math.PI * 2 });
-    if (out.length >= 4500) break;
-  }
-  return out;
 }
 
 /** Place a group built in a local frame (forward = −z = north) at an island-local position and bearing. */
@@ -170,10 +143,9 @@ function operaHouse(pos: [number, number], s: number, ground: (x: number, z: num
   b.add(shellGeometry(4.6, 3.5, 5.5), 'whitewash', [-7.5, top, 11.5], [0, 0.4, 0], 1, tiles);
   b.add(shellGeometry(3.6, 2.8, 4), 'whitewash', [-7.8, top, 14], [0, Math.PI + 0.4, 0], 1, tiles);
 
+  // Real footprint (≈ 115 × 170 m) and real height of the highest shell.
   const fh = (s * 170) / 31;
-  // True height would flatten the shells into pillows next to the (stretched) Bridge;
-  // keep them 0.8 of the plan scale so the sharp ridges read (≈ 1.2× real height).
-  const fv = Math.max((s * HEIGHTS.operaShell) / (top + 15.5), fh * 0.8);
+  const fv = (s * HEIGHTS.operaShell) / (top + 15.5);
   return place(b.build('opera-house'), pos, ground(pos[0], pos[1]) - 0.3, SITES.opera.bearing, { x: fh, y: fv, z: fh });
 }
 
@@ -193,7 +165,7 @@ function strut(b: Batch, a: THREE.Vector3, c: THREE.Vector3, thick: number, toke
 /**
  * Through-arch with granite pylons, authored along −z (north) in design
  * units: pylon pairs 90 apart, deck at 14, arch crown at 32. Scaled so the
- * pylons sit 503 m apart and the deck clears the mast.
+ * pylons sit 503 m apart and the deck stands at its real 49 m.
  */
 function harbourBridge(pos: [number, number], s: number): THREE.Object3D {
   const b = new Batch(400);
@@ -245,7 +217,7 @@ function harbourBridge(pos: [number, number], s: number): THREE.Object3D {
   addFlag(b, 1.5, 32.6, 0, 4, 'roofRed', 0.8);
 
   const fh = (s * SITES.bridge.pylonSpanM) / (span + 10);
-  const fv = Math.max(fh, BRIDGE_DECK_CLEARANCE / deckY, (s * HEIGHTS.bridgeDeck) / deckY);
+  const fv = (s * HEIGHTS.bridgeDeck) / deckY;
   return place(b.build('harbour-bridge'), pos, 0, SITES.bridge.bearing, { x: fh, y: fv, z: fh });
 }
 
@@ -348,11 +320,8 @@ function lunaParkGate(pos: [number, number], s: number, ground: (x: number, z: n
   return place(b.build('luna-gate'), pos, ground(pos[0], pos[1]) - 0.2, SITES.lunaPark.bearing, s);
 }
 
-/**
- * Hornby Lighthouse on South Head. The Heads lie in the compressed outer
- * zone of the lens, so it keeps a fixed, readable game size there.
- */
-function hornbyLight(pos: [number, number], data: IslandData): THREE.Object3D {
+/** Hornby Lighthouse on South Head: red-and-white banded tower, built in design units and scaled to its real height. */
+function hornbyLight(pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
   const b = new Batch(400);
   for (let i = 0; i < 5; i++) {
     const r0 = 1.9 - i * 0.18, r1 = 1.9 - (i + 1) * 0.18;
@@ -361,7 +330,7 @@ function hornbyLight(pos: [number, number], data: IslandData): THREE.Object3D {
   b.add(new THREE.CylinderGeometry(1.15, 1.15, 1.5, 10), 'glass', [0, 12.75, 0]);
   b.add(new THREE.ConeGeometry(1.5, 1.6, 10), 'roofRed', [0, 14.3, 0]);
   b.add(new THREE.CylinderGeometry(2.6, 2.8, 1.4, 10), shade('sand', 0.9), [0, -0.2, 0]);
-  return place(b.build('hornby-light'), pos, Math.max(0.5, data.height(pos[0], pos[1])) - 0.4, 0, 0.6);
+  return place(b.build('hornby-light'), pos, ground(pos[0], pos[1]) - 0.4, 0, (s * HEIGHTS.hornby) / 15.1);
 }
 
 // ---------------------------------------------------------------------------

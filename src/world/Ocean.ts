@@ -15,7 +15,8 @@ import type { SeabedMap } from './SeabedMap';
 import { WAVE_CONSTANTS, waterHeight } from './waves';
 
 /** Grid spacing at the centre relative to uniform: f(u) = a·u + (1 − a)·u³. */
-const GRID_CENTRE_DENSITY = 0.3;
+// Centre spacing as in the Phase 1 1.8 km grid (0.3 there), on the 1:1 world's 30 km grid.
+const GRID_CENTRE_DENSITY = (0.3 * 1800) / WORLD.OCEAN_SIZE;
 
 function buildOceanGrid(size: number, segments: number): THREE.PlaneGeometry {
   const geo = new THREE.PlaneGeometry(size, size, segments, segments);
@@ -41,6 +42,8 @@ export class Ocean {
   private waveCount = MAX_WAVES;
   private amplitude = 1;
   private time = 0;
+  /** Seabed map centre relative to the render origin (floating origin). */
+  private readonly seabedRel = new THREE.Vector2();
   private focusX = 0;
   private focusZ = 0;
 
@@ -84,7 +87,7 @@ export class Ocean {
     // Shared objects must not be cloned by UniformsUtils.merge.
     this.material.uniforms['uSunDir']!.value = sunDir;
     this.material.uniforms['uTime'] = globalUniforms.uTime;
-    this.material.uniforms['uSeabedCenter']!.value = seabed.center;
+    this.material.uniforms['uSeabedCenter']!.value = this.seabedRel;
 
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.material);
     this.mesh.name = 'ocean';
@@ -127,7 +130,12 @@ export class Ocean {
     this.updateAmpTotal();
   }
 
-  update(time: number, focusX: number, focusZ: number): void {
+  /**
+   * Per frame. Positions are world metres (float64); the shader works relative
+   * to the render origin (ox, oz), so the origin's wave phase k·(dir·O) is folded
+   * into uPhases on the CPU in double precision.
+   */
+  update(time: number, focusX: number, focusZ: number, ox = 0, oz = 0): void {
     this.time = time;
     this.focusX = focusX;
     this.focusZ = focusZ;
@@ -135,12 +143,18 @@ export class Ocean {
     const phases = u['uPhases']!.value as number[];
     for (let i = 0; i < MAX_WAVES; i++) {
       const w = WAVE_CONSTANTS[i];
-      phases[i] = w ? (w.k * w.speed * time) % TAU : 0;
+      phases[i] = w ? (((w.k * (w.speed * time - (w.dirX * ox + w.dirZ * oz))) % TAU) + TAU) % TAU : 0;
     }
-    (u['uFocus']!.value as THREE.Vector2).set(focusX, focusZ);
+    (u['uFocus']!.value as THREE.Vector2).set(focusX - ox, focusZ - oz);
+    this.seabedRel.set(this.seabed.center.x - ox, this.seabed.center.y - oz);
     u['uSeabed']!.value = this.seabed.texture;
     u['uSeabedSize']!.value = this.seabed.size;
     this.mesh.position.set(Math.round(focusX / this.cellSize) * this.cellSize, 0, Math.round(focusZ / this.cellSize) * this.cellSize);
+  }
+
+  /** Re-sync the seabed centre after the seabed map re-rendered this frame. */
+  syncSeabed(ox: number, oz: number): void {
+    this.seabedRel.set(this.seabed.center.x - ox, this.seabed.center.y - oz);
   }
 
   /** Height of the visible water surface at (x, z), for buoyancy. */
