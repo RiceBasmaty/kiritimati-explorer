@@ -464,6 +464,8 @@ def collect_layers(place: Place):
     cfg, b, pid = place.cfg, place.bbox, place.id
     raw_lat = place.raw["lat"]
     clip = bbox_polygon(b)
+    for ex in cfg.get("exclude", []):  # other islands inside the box that are not this place (e.g. Loyalty Islands)
+        clip = shapely.difference(clip, bbox_polygon(ex["bbox"]))
     not_tree = pc.field("class") != "tree"
     land_t = overture(pid, "base", "land", b, ["subtype", "class", "geometry"], None if cfg["treePoints"] else not_tree)
     sub, cl = land_t["subtype"].to_pylist(), land_t["class"].to_pylist()

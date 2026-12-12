@@ -17,7 +17,8 @@
     "check": "npm run typecheck && npm run test",
     "shots": "node scripts/shots.mjs",
     "geocheck": "node scripts/geocheck.mjs",
-    "geo:build": "cd tools/geo && .venv/bin/python build.py"
+    "geo:build": "cd tools/geo && .venv/bin/python build.py",
+    "geo:layout": "cd tools/geo && .venv/bin/python layout.py"
   },
   "dependencies": {
     "postprocessing": "^6.39.6",
