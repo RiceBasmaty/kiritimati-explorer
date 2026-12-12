@@ -32,12 +32,15 @@ src/
     Input.ts           Action-based input (axes/buttons) + KeyboardSource
     EventBus.ts        Typed pub/sub; events.ts lists every event
     StateMachine.ts    SAILING / DOCKING / ON_FOOT / UI_OPEN + legal transitions
-    Quality.ts         Adaptive quality (pixel ratio, wave count, ocean grid)
+    Quality.ts         Adaptive quality levels (pixel ratio, waves, grid, MSAA,
+                       shadows, bloom, cloud layers, seabed map size)
     math.ts            Angles, damping, seeded RNG, noise
   world/
     Ocean.ts           Displaced grid following the boat; oceanShader.ts is the GLSL
     waves.ts           Gerstner wave set + CPU height sampling (shared maths)
-    Sky.ts             Sky dome, sun, lights, fog
+    SeabedMap.ts       Top-down height render of terrain → water depth texture
+    Sky.ts             Gradient sky, HDR sun disc, drifting toon cloud layers, fog
+    Birds.ts           Seabirds circling islands or the boat
     Wind.ts            Deterministic trade-wind field
     colliders.ts       Circle and polygon colliders (2D x/z)
     IslandLoader.ts    Streams island modules in/out by distance
@@ -45,20 +48,29 @@ src/
   boat/
     BoatPhysics.ts     Pure arcade sailing model (tested)
     Boat.ts            Entity: physics state, interpolation, buoyancy, visuals
-    BoatModel.ts       Procedural hull, mast, billowing sail, pennant
-    Wake.ts            Instanced foam puffs
+    BoatModel.ts       Planked hull, mast, boom, cambered cross-cut sail, pennant
+    WakeTrail.ts       Foam ribbon behind the stern (one draw call)
   camera/
-    ChaseCamera.ts     Third-person sailing camera
+    ChaseCamera.ts     Chase camera: lag, roll share, speed zoom, scripted override
   islands/
     types.ts           IslandInstance / IslandBuilder contract
     au.ts              Sydney Harbour (module file name = place id)
     placeholder.ts     Sand cay + buoy for places without a module yet
+  style/               Art direction (the only place colours and looks are defined)
+    palette.ts         16 named colour tokens; nothing else may introduce a colour
+    timeOfDay.ts       Lighting presets (golden hour) driving sun, sky, fog, tint
+    materials.ts       Shared toon material (+ cloth variant), paint(), sway
+    grading.ts         Procedural 3D grading LUT
+  render/
+    Lighting.ts        Sun with camera-following shadow box + hemisphere fill
+    PostFX.ts          pmndrs/postprocessing: bloom, ACES, LUT, vignette
   kit/
-    palette.ts         All colours
-    materials.ts       Cached flat-shaded materials
-    batch.ts           Merge many static parts into one mesh per material
-    land.ts            Coastline polygon → extruded land mesh
-    props.ts           Trees, palms, houses, towers, buoys
+    batch.ts           Paint + merge static parts into spatial chunks
+    terrain.ts         Heightfield terrain (chunked) and radial island profiles
+    land.ts            Polygon helpers: rotate, inside test, signed distance
+    props.ts           Palms, trees, rocks, houses, towers, flags, buoys
+  dev/
+    photoMode.ts       ?shot=<preset> camera presets for screenshots
   ui/                  HUD, title screen, debug panel (plain DOM + CSS)
   data/
     places.json        Content
@@ -82,7 +94,8 @@ requestAnimationFrame
           ├─ Boat.render (interpolate prev→current by alpha, buoyancy, sail, wake)
           ├─ ChaseCamera.update, Sky.update
           ├─ IslandLoader.update (stream in/out, per-island animation)
-          ├─ renderer.render
+          ├─ globalUniforms (time, wind) · Lighting.follow · SeabedMap.update
+          ├─ PostFX.render (scene → bloom → tone map → LUT → vignette)
           └─ HUD / debug panel, then Input.endFrame()
 ```
 
@@ -122,18 +135,25 @@ the water you see. Wave phases are computed on the CPU in double precision and
 wrapped to 2π, so float32 precision never degrades in long sessions. The grid
 is warped to put most vertices near the boat and is snapped to its centre cell
 size as it follows, so vertices don't "swim". Faceted normals come from
-screen-space derivatives (flat look without duplicated vertices). Islands
-contribute turquoise "shallows" and calm "sheltered" regions.
+screen-space derivatives (flat look without duplicated vertices), plus a
+smooth analytic normal for the sun glint.
+
+Water colour comes from real depth: `SeabedMap` renders every terrain mesh
+(layer 1) top-down into a height texture around the camera focus, re-rendered
+only when islands change or the focus moves far. The shader turns depth into
+deep → shallow → sand colour, shore foam (animated), reef-crest foam and wash.
+The ocean receives sun shadows (palm and boat shadows fall on the water).
+Islands still contribute calm "sheltered" regions.
 
 ### Islands (`world/IslandLoader.ts`, `islands/`)
 
 The loader finds modules with `import.meta.glob('../islands/*.ts')`; Vite
 code-splits each into its own chunk, downloaded only when the boat comes within
 `WORLD.ISLAND_LOAD_RADIUS`. An island returns an `IslandInstance`: a scene
-group, world-space colliders, shallows, sheltered regions, an optional spawn
+group (terrain on layer 1 so it feeds the seabed map), world-space colliders, sheltered regions, an optional spawn
 point and an optional `update`. Async loads are token-guarded, so an island
 unloaded mid-load is discarded cleanly. Static geometry is merged per material
-via `kit/batch.ts` (Sydney is about 10 draw calls).
+via `kit/batch.ts` into spatial chunks (Sydney is about 50 draw calls including terrain chunks).
 
 ### Adaptive quality (`core/Quality.ts`)
 
@@ -141,13 +161,36 @@ Exponential moving average of frame time. Sustained slow frames (> 22 ms for
 2 s) step down one level; sustained fast frames (< 12.5 ms for 8 s) step up,
 never above a level that has already proven too slow. A settle period after
 each change ignores shader-recompile spikes. Levels change pixel ratio, wave
-count and ocean grid density. Locking a level from the debug panel disables it.
+count, ocean grid density, MSAA, shadow map size, bloom, cloud layers and
+seabed map resolution. Locking a level from the debug panel disables it.
 
 ### Input (`core/Input.ts`)
 
 Gameplay reads actions (`steer`, `sail`, `interact`…), never keys. Devices are
 `InputSource`s that are summed and clamped. Touch and gamepad are new sources,
 not rewrites. Keys clear on window blur to prevent stuck keys.
+
+### Art direction (`style/`, `render/`)
+
+- **Palette:** `style/palette.ts` holds 16 tokens. Geometry colours, lights,
+  sky, water and CSS (`--p-*` variables) all derive from them. Variations use
+  `shade(token, k, mixToken, t)`, never new hex values.
+- **Materials:** one `MeshToonMaterial` patched with `onBeforeCompile` (shared
+  program): 4-band ramp, cool shadow tint, warm rim light, vertex colours,
+  and wind sway from a per-vertex `sway` attribute. `clothMaterial` adds
+  back-lit translucency (sails, flags, palm fronds). Geometry is painted with
+  `paint()` (flat-shaded, colour jitter, baked AO) and merged by `Batch` into
+  spatial chunks so frustum culling still works.
+- **Lighting:** a `TimeOfDay` preset sets sun direction/colour, hemisphere
+  fill, sky colours, fog and shadow tint in one place. The shadow box follows
+  the camera focus, snapped to texels.
+- **Post:** HDR render target; bloom threshold 1.25 so only the sun disc, sun
+  glints and foam (deliberately > 1) glow; ACES filmic; a procedural grading
+  LUT; vignette. AO is baked into vertex colours (no SSAO pass, for budget).
+- **Photo mode:** `?shot=<preset>&quality=<level>` places the boat and camera
+  deterministically and sets `window.__shotReady` with frame stats.
+  `npm run shots` drives it with Playwright and writes `shots/*.png` plus
+  `shots/report.json`.
 
 ## Testing
 
@@ -162,5 +205,8 @@ Playwright screenshots during development.
 
 - Production JS: three.js ≈ 143 KB gzip (own, long-cacheable chunk), game ≈ 25 KB
   gzip, Sydney chunk ≈ 2 KB gzip. Well under the 5 MB initial budget.
-- No textures, so GPU memory is tiny; cost is fill-rate (ocean shader) and
-  vertex count (ocean grid), both governed by the quality levels.
+- No textures, so GPU memory is tiny; cost is fill-rate (ocean shader, post)
+  and vertex count (ocean grid), both governed by the quality levels.
+- `low` turns off shadows, bloom and MSAA and uses one cloud layer, three
+  waves and a 128² ocean grid; the adaptive controller drops to it
+  automatically on slow GPUs.

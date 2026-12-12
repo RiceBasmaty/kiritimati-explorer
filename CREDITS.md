@@ -8,8 +8,10 @@ Every asset in the game is listed here with its source and licence.
 | ------------------------------------ | ------------------------- | ------- |
 | [three.js](https://threejs.org) r187 | 3D rendering              | MIT     |
 | `BufferGeometryUtils` (three.js)     | Merging static geometry   | MIT     |
+| [postprocessing](https://github.com/pmndrs/postprocessing) 6.39 | Bloom, tone mapping, LUT, vignette | Zlib |
 
-Dev-only tooling (not shipped): Vite (MIT), TypeScript (Apache-2.0), Vitest (MIT).
+Dev-only tooling (not shipped): Vite (MIT), TypeScript (Apache-2.0), Vitest (MIT),
+Playwright (Apache-2.0, screenshot script only).
 
 ## 3D models
 
@@ -20,11 +22,17 @@ All models are generated procedurally in code (`src/boat/`, `src/kit/`,
 | ----------------------------- | ----------------------- | ------------------- |
 | Sailing boat                  | `src/boat/BoatModel.ts` | Project code (own)  |
 | Opera House, Harbour Bridge   | `src/islands/au.ts`     | Project code (own); stylised interpretations, not replicas |
-| Trees, palms, houses, towers  | `src/kit/props.ts`      | Project code (own)  |
+| Trees, palms, rocks, houses, towers, flags, buoys | `src/kit/props.ts` | Project code (own) |
+| Terrain and reefs             | `src/kit/terrain.ts`, island modules | Project code (own), procedural heightfields |
+| Seabirds                      | `src/world/Birds.ts`    | Project code (own)  |
+
+No third-party model packs (Kenney, Quaternius, etc.) are used: every mesh is
+hand-shaped in code and painted with the palette in `src/style/palette.ts`.
 
 ## Textures, fonts, audio
 
-None yet. UI text uses the device's system fonts (no web fonts are downloaded).
+No image textures. The sky, clouds, water and wake are procedural shaders; the
+colour-grading LUT and toon ramp are generated in code (`src/style/`). No audio yet. UI text uses the device's system fonts (no web fonts are downloaded).
 
 ## Flags
 

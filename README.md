@@ -7,7 +7,7 @@ place on Earth to see the new year, collecting passport stamps along the way.
 Built with Vite, strict TypeScript and Three.js. No UI framework, no backend:
 the build is static and deploys to Cloudflare Pages.
 
-> **Status: Phase 1** (scaffold, ocean, boat, wind, Sydney placeholder).
+> **Status: Phase 1.5** (art direction and visual foundation).
 > See [Roadmap](#roadmap).
 
 ## Quick start
@@ -27,6 +27,7 @@ npm run dev          # http://localhost:5173
 | `npm test`          | Unit tests (physics, wind, geo, content, core)    |
 | `npm run typecheck` | `tsc --noEmit` in strict mode                     |
 | `npm run check`     | Type-check and tests together (use before commit) |
+| `npm run shots`     | Render the 5 photo-mode presets to `shots/*.png`  |
 
 ## Controls (Phase 1)
 
@@ -62,6 +63,19 @@ teal arrow, and the next destination with a coral notch.
   `game.boat.place(560, -330, Math.PI / 2)` teleports the boat.
 - Every event on the bus is logged to the console when `?debug` is set.
 - Facts flagged `// VERIFY` in `places.json` are listed in the console at startup.
+- `?quality=low|medium|high` locks a quality level.
+- `?shot=<preset>` opens photo mode (presets: `sydney-harbour-wide`,
+  `boat-chase`, `coast-top-down`, `ocean-horizon`, `island-approach`).
+  `npm run shots` renders all of them headlessly with Playwright and writes
+  frame time and draw calls to `shots/report.json`. Options:
+  `npm run shots -- --only=boat-chase --quality=low`.
+
+## Art direction
+
+Every colour comes from 16 named tokens in
+[`src/style/palette.ts`](src/style/palette.ts); lighting, sky and fog come from
+one time-of-day preset in [`src/style/timeOfDay.ts`](src/style/timeOfDay.ts).
+To restyle the game, change those two files.
 
 ## Adding content
 
@@ -79,7 +93,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how everything fits together.
 
 ## Roadmap
 
-1. **Scaffold, ocean, boat, wind, Sydney placeholder** (done, in review)
+1. Scaffold, ocean, boat, wind, Sydney placeholder (done)
+1.5. **Art direction and visual foundation** (done, in review)
 2. Docking, on-foot controller, state machine wiring, save system, passport UI
 3. Fiji as a full hero island using the building kit
 4. Remaining harbour scenes, fact cards, minimap, fast travel, flags
