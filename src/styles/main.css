@@ -1,0 +1,479 @@
+/* ==========================================================================
+   Pacific Passage — UI styles
+   Design tokens first; components below. Paper-and-ink nautical look that
+   sits calmly over the warm 3D scene.
+   ========================================================================== */
+
+:root {
+  --ink: #1d2b3a;
+  --ink-soft: #4a5868;
+  --paper: #f6eddc;
+  --paper-glass: rgb(246 237 220 / 0.84);
+  --paper-edge: rgb(29 43 58 / 0.12);
+  --accent: #e0694a;
+  --accent-ink: #fff8ef;
+  --sea: #1f7a91;
+  --good: #2f7a3e;
+  --ok: #b07a12;
+  --poor: #b5412c;
+
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --font-ui: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --radius: 14px;
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.6) inset, 0 10px 30px -12px rgb(29 43 58 / 0.45);
+  --gap: clamp(12px, 2vw, 22px);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #f3d3ae;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+.game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.game-canvas:active {
+  cursor: grabbing;
+}
+
+.ui-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ui-root > * {
+  pointer-events: auto;
+}
+
+.hidden {
+  display: none !important;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 0.1em 0.45em;
+  margin: 0 0.12em;
+  border-radius: 6px;
+  border: 1px solid var(--paper-edge);
+  border-bottom-width: 2px;
+  background: #fffaf0;
+  font: 600 0.78em/1.4 var(--font-ui);
+  text-align: center;
+  color: var(--ink);
+}
+
+.panel {
+  background: var(--paper-glass);
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  border: 1px solid var(--paper-edge);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+/* --- Boot splash ------------------------------------------------------- */
+
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(#4f8fc9, #f3d3ae 70%);
+  font: italic 600 clamp(28px, 5vw, 48px) var(--font-display);
+  color: var(--paper);
+  transition: opacity 0.8s var(--ease-out);
+  z-index: 10;
+}
+body.ready .boot-splash {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* --- Title screen ------------------------------------------------------ */
+
+.title-screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--gap);
+  background: radial-gradient(ellipse at center, rgb(29 43 58 / 0.05), rgb(29 43 58 / 0.35));
+  z-index: 5;
+  transition: opacity 0.6s var(--ease-out);
+}
+.title-screen.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.title-card {
+  width: min(520px, 100%);
+  padding: clamp(24px, 4vw, 40px);
+  text-align: center;
+  background: var(--paper);
+  border-radius: 20px;
+  box-shadow: 0 30px 80px -30px rgb(29 43 58 / 0.7);
+  border: 1px solid var(--paper-edge);
+  animation: rise 0.9s var(--ease-out) both;
+}
+.eyebrow {
+  margin: 0 0 6px;
+  font: 600 12px/1 var(--font-ui);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--sea);
+}
+.title-card h1 {
+  margin: 0;
+  font: 600 clamp(40px, 7vw, 60px) / 1.02 var(--font-display);
+  letter-spacing: -0.01em;
+}
+.lede {
+  margin: 14px auto 24px;
+  max-width: 34ch;
+  font: 17px/1.5 var(--font-display);
+  color: var(--ink-soft);
+}
+.btn {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  font: 600 16px/1 var(--font-ui);
+  border-radius: 999px;
+  padding: 14px 30px;
+  transition: transform 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out), background 0.15s;
+}
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 8px 20px -8px rgb(224 105 74 / 0.8);
+}
+.btn.primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 24px -8px rgb(224 105 74 / 0.9);
+}
+.btn:focus-visible {
+  outline: 3px solid var(--sea);
+  outline-offset: 3px;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 22px;
+  margin: 26px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.controls div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.controls dt,
+.controls dd {
+  margin: 0;
+}
+.tip {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px dashed var(--paper-edge);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+/* --- HUD --------------------------------------------------------------- */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: fade-in 0.8s var(--ease-out) both;
+}
+
+.instrument {
+  position: absolute;
+  left: var(--gap);
+  bottom: var(--gap);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px 12px 12px;
+}
+
+.compass {
+  width: 112px;
+  height: 112px;
+  flex: none;
+}
+.compass .dial {
+  fill: #fffaf0;
+  stroke: var(--paper-edge);
+  stroke-width: 1;
+}
+.compass .tick {
+  stroke: var(--ink-soft);
+  stroke-width: 0.6;
+}
+.compass .tick.major {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+.compass .cardinal {
+  font: 700 8px var(--font-ui);
+  fill: var(--ink-soft);
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+.compass .cardinal.north {
+  fill: var(--accent);
+}
+.compass .wind-shaft {
+  stroke: var(--sea);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.compass .wind-head {
+  fill: none;
+  stroke: var(--sea);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.compass .boat-mark {
+  fill: var(--ink);
+}
+.compass .next-mark path {
+  fill: var(--accent);
+}
+.compass .rose,
+.compass .wind,
+.compass .next-mark {
+  transform-box: view-box;
+}
+
+.readouts {
+  display: grid;
+  gap: 4px;
+  min-width: 150px;
+}
+.speed {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.speed-value {
+  font: 600 38px/1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+  min-width: 2.6ch;
+}
+.unit {
+  font: 600 12px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.pos {
+  font: 600 13px var(--font-ui);
+  text-transform: capitalize;
+}
+.pos[data-quality='good'] {
+  color: var(--good);
+}
+.pos[data-quality='ok'] {
+  color: var(--ok);
+}
+.pos[data-quality='poor'] {
+  color: var(--poor);
+}
+.heading {
+  font: 500 12px var(--font-mono);
+  color: var(--ink-soft);
+}
+.sail {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.sail .bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(29 43 58 / 0.1);
+  overflow: hidden;
+}
+.sail .fill {
+  display: block;
+  height: 100%;
+  background: var(--sea);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+.next {
+  position: absolute;
+  top: var(--gap);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+.next strong {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 15px;
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  transform: translate(-50%, 8px);
+  padding: 14px 22px;
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  text-align: center;
+  font: 18px/1.4 var(--font-display);
+  opacity: 0;
+  transition: opacity 0.5s var(--ease-out), transform 0.5s var(--ease-out);
+  pointer-events: none;
+}
+.toast span {
+  font: 13px var(--font-ui);
+  color: var(--ink-soft);
+}
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* --- Debug ------------------------------------------------------------- */
+
+.debug-panel {
+  position: absolute;
+  top: var(--gap);
+  right: var(--gap);
+  width: 270px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgb(18 26 36 / 0.86);
+  color: #d8e4ee;
+  font: 11px/1.45 var(--font-mono);
+}
+.debug-panel header {
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.debug-panel .hint {
+  font-weight: 400;
+  opacity: 0.6;
+}
+.debug-panel .quality {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.debug-panel button {
+  flex: 1;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+.debug-panel button.active {
+  background: var(--sea);
+  border-color: var(--sea);
+}
+.debug-panel pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font: inherit;
+}
+
+/* --- Fatal error -------------------------------------------------------- */
+
+.fatal {
+  position: fixed;
+  inset: auto 0 0 0;
+  margin: var(--gap);
+  padding: 20px 24px;
+  background: var(--paper);
+  border-left: 4px solid var(--poor);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  z-index: 20;
+}
+.fatal h2 {
+  margin: 0 0 6px;
+  font: 600 20px var(--font-display);
+}
+
+/* --- Motion ------------------------------------------------------------- */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .compass {
+    width: 88px;
+    height: 88px;
+  }
+  .speed-value {
+    font-size: 30px;
+  }
+  .next {
+    font-size: 12px;
+  }
+}
