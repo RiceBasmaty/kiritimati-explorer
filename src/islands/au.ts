@@ -160,11 +160,11 @@ function operaHouse(pos: [number, number], s: number, ground: (x: number, z: num
   ] as const;
   for (const hall of halls) {
     for (const [dz, w, d, h] of hall.shells) {
-      b.add(shellGeometry(w, d, h, 9), 'whitewash', [hall.dx, top, dz], [0, 0, 0], 1, tiles);
+      b.add(shellGeometry(w, d, h), 'whitewash', [hall.dx, top, dz], [0, 0, 0], 1, tiles);
       b.add(glassWall(w * 0.92, h * 0.9, d), shade('glass', 0.75, 'timber', 0.2), [hall.dx, top, dz], [0, 0, 0], 1, { doubleSide: true, jitter: 0.08 });
     }
     // Smaller shell facing backwards to close each hall.
-    b.add(shellGeometry(6.5, 4.5, 7, 9), 'whitewash', [hall.dx, top, 8.5], [0, Math.PI, 0], 1, tiles);
+    b.add(shellGeometry(6.5, 4.5, 7), 'whitewash', [hall.dx, top, 8.5], [0, Math.PI, 0], 1, tiles);
   }
   // Restaurant shells on the south-west corner.
   b.add(shellGeometry(4.6, 3.5, 5.5), 'whitewash', [-7.5, top, 11.5], [0, 0.4, 0], 1, tiles);
@@ -381,8 +381,8 @@ function circumcentre(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: T
  * cut from a single sphere, meeting at a ridge that rises to a tip over the
  * open front. Opening faces -z.
  */
-function shellGeometry(width: number, depth: number, h: number, subdiv = 7): THREE.BufferGeometry {
-  const T = new THREE.Vector3(0, h, -depth * 0.18);
+function shellGeometry(width: number, depth: number, h: number, subdiv = 6, crease = 0.26): THREE.BufferGeometry {
+  const T = new THREE.Vector3(0, h, -depth * 0.32);
   const L = new THREE.Vector3(-width / 2, 0, 0);
   const R = new THREE.Vector3(width / 2, 0, 0);
   const B = new THREE.Vector3(0, 0, depth);
@@ -390,10 +390,16 @@ function shellGeometry(width: number, depth: number, h: number, subdiv = 7): THR
   const radius = C.distanceTo(T);
   const onSphere = (p: THREE.Vector3): THREE.Vector3 => p.clone().sub(C).setLength(radius).add(C);
   const pos: number[] = [];
-  const patch = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3): void => {
+  const patch = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, sideIsA: boolean): void => {
     const P = (i: number, j: number): THREE.Vector3 => {
       const u = i / subdiv, v = j / subdiv;
-      return onSphere(a.clone().multiplyScalar(1 - u - v).addScaledVector(b, u).addScaledVector(c, v));
+      const q = onSphere(a.clone().multiplyScalar(1 - u - v).addScaledVector(b, u).addScaledVector(c, v));
+      // Crease: lift the spine (the B–T edge shared by both halves) so the two
+      // lobes meet at a sharp ridge instead of one smooth dome.
+      const wSide = sideIsA ? 1 - u - v : v;
+      const wTop = sideIsA ? v : 1 - u - v;
+      const lift = crease * h * (1 - wSide) * Math.sin(Math.PI * Math.min(1, wTop * 1.15));
+      return q.add(q.clone().sub(C).setLength(lift));
     };
     for (let i = 0; i < subdiv; i++) {
       for (let j = 0; j < subdiv - i; j++) {
@@ -406,8 +412,8 @@ function shellGeometry(width: number, depth: number, h: number, subdiv = 7): THR
       }
     }
   };
-  patch(L, B, T);
-  patch(T, B, R);
+  patch(L, B, T, true);
+  patch(T, B, R, false);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   return g;

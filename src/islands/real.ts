@@ -66,6 +66,8 @@ export function terrainColour(data: IslandData, seed: number) {
       case LandClass.PARK:
         return out.copy(C.park).lerp(C.grassL, n * 0.3);
       case LandClass.URBAN:
+        // Outside Sydney "built-up" is scattered houses among pasture: tint mostly green.
+        if (data.header.flora !== 'temperate') return out.copy(C.grassL).lerp(C.urban, 0.3 + n * 0.15);
         return out.copy(C.urban).multiplyScalar(0.94 + n * 0.1);
       case LandClass.LAKE:
         return out.copy(C.lake);

@@ -154,7 +154,7 @@ const FLORA: Record<Flora, { density: Density; pick: (cls: number, nearCoast: bo
   },
   atoll: {
     // Motus are only a few units wide at game scale: pack palms densely so the ring reads as green.
-    density: { [LandClass.FOREST]: 28, [LandClass.SCRUB]: 22, [LandClass.GRASS]: 22, [LandClass.PARK]: 15, [LandClass.SAND]: 9, [LandClass.URBAN]: 5 },
+    density: { [LandClass.FOREST]: 28, [LandClass.SCRUB]: 22, [LandClass.GRASS]: 22, [LandClass.PARK]: 15, [LandClass.SAND]: 24, [LandClass.URBAN]: 5 },
     pick: (_c, _coast, near, rng) => (near ? 'palm' : rng() < 0.85 ? 'palmLow' : 'bush'),
   },
   temperate: {
@@ -162,8 +162,8 @@ const FLORA: Record<Flora, { density: Density; pick: (cls: number, nearCoast: bo
     pick: (cls, _coast, near, rng) => (cls === LandClass.SCRUB ? 'bush' : near && rng() < 0.6 ? 'broadleaf' : 'roundTree'),
   },
   norfolk: {
-    density: { [LandClass.FOREST]: 1.6, [LandClass.SCRUB]: 0.5, [LandClass.GRASS]: 0.3, [LandClass.PARK]: 0.5, [LandClass.SAND]: 0.05, [LandClass.URBAN]: 0.15 },
-    pick: (cls, _coast, _near, rng) => (cls === LandClass.SCRUB ? 'bush' : rng() < 0.55 ? 'pine' : 'roundTree'),
+    density: { [LandClass.FOREST]: 7, [LandClass.SCRUB]: 1.5, [LandClass.GRASS]: 2.2, [LandClass.PARK]: 3, [LandClass.SAND]: 0.05, [LandClass.URBAN]: 1.2 },
+    pick: (cls, _coast, _near, rng) => (cls === LandClass.SCRUB ? 'bush' : rng() < 0.7 ? 'pine' : 'roundTree'),
   },
 };
 
@@ -210,9 +210,17 @@ export function scatterVegetation(data: IslandData, flora: Flora, opts: { seed: 
     }
   }
   // Over budget: keep (up to half the budget) near the port, thin the rest evenly.
-  if (out.length <= opts.max) return out;
-  const near = out.filter((p) => Math.hypot(p.x, p.z) < opts.nearRadius).slice(0, Math.floor(opts.max * 0.5));
-  const far = out.filter((p) => Math.hypot(p.x, p.z) >= opts.nearRadius);
-  const keep = (opts.max - near.length) / Math.max(1, far.length);
-  return near.concat(far.filter(() => rng() < keep));
+  let result = out;
+  if (out.length > opts.max) {
+    const near = out.filter((p) => Math.hypot(p.x, p.z) < opts.nearRadius).slice(0, Math.floor(opts.max * 0.5));
+    const far = out.filter((p) => Math.hypot(p.x, p.z) >= opts.nearRadius);
+    const keep = (opts.max - near.length) / Math.max(1, far.length);
+    result = near.concat(far.filter(() => rng() < keep));
+  }
+  // The full palm is ~17× the low one: only the closest few hundred get it.
+  const full = result.filter((p) => p.species === 'palm').sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  for (const p of full.slice(MAX_FULL_PALMS)) p.species = 'palmLow';
+  return result;
 }
+
+const MAX_FULL_PALMS = 450;
