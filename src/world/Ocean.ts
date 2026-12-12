@@ -1,20 +1,20 @@
 /**
- * The ocean: one displaced grid that follows the camera focus, snapped to its
- * own cell size so vertices never "swim" as the boat moves. Fog hides the edge.
+ * The ocean: one displaced grid that follows the boat, warped so vertices
+ * concentrate near the boat, snapped to its centre cell size so vertices never
+ * "swim". Fog hides the edge. Colour by depth comes from the SeabedMap.
  */
 import * as THREE from 'three';
 import { WORLD } from '../config';
 import { TAU } from '../core/math';
 import type { QualityLevel } from '../core/Quality';
-import { PALETTE } from '../kit/palette';
-import { MAX_SHALLOWS, MAX_WAVES, oceanFragmentShader, oceanVertexShader } from './oceanShader';
+import { globalUniforms } from '../style/materials';
+import { color } from '../style/palette';
+import type { TimeOfDay } from '../style/timeOfDay';
+import { MAX_WAVES, oceanFragmentShader, oceanVertexShader } from './oceanShader';
+import type { SeabedMap } from './SeabedMap';
 import { WAVE_CONSTANTS, waterHeight } from './waves';
 
-/**
- * Grid spacing at the centre relative to a uniform grid. The grid is warped
- * with f(u) = a·u + (1 − a)·u³ so detail concentrates around the boat
- * (spacing × a at the centre, × (3 − 2a) at the edge, hidden by fog).
- */
+/** Grid spacing at the centre relative to uniform: f(u) = a·u + (1 − a)·u³. */
 const GRID_CENTRE_DENSITY = 0.3;
 
 function buildOceanGrid(size: number, segments: number): THREE.PlaneGeometry {
@@ -33,12 +33,6 @@ function buildOceanGrid(size: number, segments: number): THREE.PlaneGeometry {
   return geo;
 }
 
-export interface Shallow {
-  x: number;
-  z: number;
-  radius: number;
-}
-
 export class Ocean {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private readonly material: THREE.ShaderMaterial;
@@ -50,19 +44,20 @@ export class Ocean {
   private focusX = 0;
   private focusZ = 0;
 
-  constructor(sunDirection: THREE.Vector3, quality: QualityLevel) {
+  constructor(quality: QualityLevel, tod: TimeOfDay, private readonly seabed: SeabedMap, sunDir: THREE.Vector3) {
     const waves = Array.from({ length: MAX_WAVES }, (_, i) => {
       const w = WAVE_CONSTANTS[i];
       return w ? new THREE.Vector4(w.dirX, w.dirZ, w.k, w.amplitude) : new THREE.Vector4();
     });
-
     this.material = new THREE.ShaderMaterial({
       name: 'ocean',
       vertexShader: oceanVertexShader,
       fragmentShader: oceanFragmentShader,
       fog: true,
+      lights: true,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
+        THREE.UniformsLib.lights,
         {
           uWaveCount: { value: MAX_WAVES },
           uAmplitude: { value: 1 },
@@ -70,24 +65,46 @@ export class Ocean {
           uPhases: { value: new Array<number>(MAX_WAVES).fill(0) },
           uFocus: { value: new THREE.Vector2() },
           uAmpTotal: { value: 1 },
-          uDeep: { value: new THREE.Color(PALETTE.waterDeep) },
-          uMid: { value: new THREE.Color(PALETTE.waterMid) },
-          uShallow: { value: new THREE.Color(PALETTE.waterShallow) },
-          uFoam: { value: new THREE.Color(PALETTE.foam) },
-          uSky: { value: new THREE.Color(PALETTE.skyHorizon) },
-          uSunColor: { value: new THREE.Color(PALETTE.sun) },
-          uSunDir: { value: sunDirection.clone().normalize() },
-          uShallows: { value: Array.from({ length: MAX_SHALLOWS }, () => new THREE.Vector3()) },
-          uShallowCount: { value: 0 },
+          uDeep: { value: new THREE.Color() },
+          uShallow: { value: new THREE.Color() },
+          uSand: { value: new THREE.Color() },
+          uFoam: { value: new THREE.Color() },
+          uSky: { value: new THREE.Color() },
+          uSkyTop: { value: new THREE.Color() },
+          uSunColor: { value: new THREE.Color() },
+          uSunDir: { value: new THREE.Vector3() },
+          uShadowTint: { value: new THREE.Color() },
+          uTime: { value: 0 },
+          uSeabed: { value: null },
+          uSeabedCenter: { value: new THREE.Vector2() },
+          uSeabedSize: { value: 1 },
         },
       ]),
     });
+    // Shared objects must not be cloned by UniformsUtils.merge.
+    this.material.uniforms['uSunDir']!.value = sunDir;
+    this.material.uniforms['uTime'] = globalUniforms.uTime;
+    this.material.uniforms['uSeabedCenter']!.value = seabed.center;
 
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.material);
     this.mesh.name = 'ocean';
-    this.mesh.frustumCulled = false; // vertices are displaced in the shader
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
     this.mesh.renderOrder = -1;
+    this.applyTimeOfDay(tod);
     this.setQuality(quality);
+  }
+
+  applyTimeOfDay(tod: TimeOfDay): void {
+    const u = this.material.uniforms;
+    (u['uDeep']!.value as THREE.Color).copy(color('deepWater'));
+    (u['uShallow']!.value as THREE.Color).copy(color('shallowWater'));
+    (u['uSand']!.value as THREE.Color).copy(color('sand'));
+    (u['uFoam']!.value as THREE.Color).copy(color('foam'));
+    (u['uSky']!.value as THREE.Color).copy(color(tod.skyHorizon));
+    (u['uSkyTop']!.value as THREE.Color).copy(color(tod.skyTop));
+    (u['uSunColor']!.value as THREE.Color).copy(color(tod.sunColor));
+    (u['uShadowTint']!.value as THREE.Color).copy(color(tod.shadowTint));
   }
 
   setQuality(q: QualityLevel): void {
@@ -110,28 +127,20 @@ export class Ocean {
     this.updateAmpTotal();
   }
 
-  setShallows(list: readonly Shallow[]): void {
-    const arr = this.material.uniforms['uShallows']!.value as THREE.Vector3[];
-    const n = Math.min(list.length, MAX_SHALLOWS);
-    for (let i = 0; i < n; i++) arr[i]!.set(list[i]!.x, list[i]!.z, list[i]!.radius);
-    this.material.uniforms['uShallowCount']!.value = n;
-  }
-
   update(time: number, focusX: number, focusZ: number): void {
     this.time = time;
     this.focusX = focusX;
     this.focusZ = focusZ;
-    const phases = this.material.uniforms['uPhases']!.value as number[];
+    const u = this.material.uniforms;
+    const phases = u['uPhases']!.value as number[];
     for (let i = 0; i < MAX_WAVES; i++) {
       const w = WAVE_CONSTANTS[i];
       phases[i] = w ? (w.k * w.speed * time) % TAU : 0;
     }
-    (this.material.uniforms['uFocus']!.value as THREE.Vector2).set(focusX, focusZ);
-    this.mesh.position.set(
-      Math.round(focusX / this.cellSize) * this.cellSize,
-      0,
-      Math.round(focusZ / this.cellSize) * this.cellSize,
-    );
+    (u['uFocus']!.value as THREE.Vector2).set(focusX, focusZ);
+    u['uSeabed']!.value = this.seabed.texture;
+    u['uSeabedSize']!.value = this.seabed.size;
+    this.mesh.position.set(Math.round(focusX / this.cellSize) * this.cellSize, 0, Math.round(focusZ / this.cellSize) * this.cellSize);
   }
 
   /** Height of the visible water surface at (x, z), for buoyancy. */

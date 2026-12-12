@@ -32,10 +32,10 @@ export interface IslandLoaderOptions {
 
 export class IslandLoader {
   private readonly slots = new Map<string, Slot>();
+  private readonly pending = new Set<Promise<unknown>>();
   private token = 0;
   /** Flattened views, rebuilt only when the loaded set changes. */
   colliders: Collider[] = [];
-  shallows: Region[] = [];
   sheltered: Region[] = [];
 
   constructor(
@@ -60,7 +60,11 @@ export class IslandLoader {
     for (const place of this.places) {
       const d = Math.hypot(place.gamePos[0] - x, place.gamePos[1] - z);
       const slot = this.slots.get(place.id);
-      if (!slot && d < this.opts.loadRadius) void this.load(place);
+      if (!slot && d < this.opts.loadRadius) {
+        const p = this.load(place);
+        this.pending.add(p);
+        void p.finally(() => this.pending.delete(p));
+      }
       else if (slot && d > this.opts.unloadRadius) this.unload(place.id);
     }
     for (const slot of this.slots.values()) if (slot.status === 'loaded') slot.instance.update?.(dt, time);
@@ -107,9 +111,18 @@ export class IslandLoader {
   private rebuildViews(): void {
     const loaded = [...this.slots.values()].flatMap((s) => (s.status === 'loaded' ? [s.instance] : []));
     this.colliders = loaded.flatMap((i) => i.colliders);
-    this.shallows = loaded.flatMap((i) => i.shallows);
     this.sheltered = loaded.flatMap((i) => i.sheltered);
     this.opts.onChange?.();
+  }
+
+  /** Resolves once every in-flight island load has finished. */
+  async settled(): Promise<void> {
+    while (this.pending.size) await Promise.allSettled([...this.pending]);
+  }
+
+  /** World centres of loaded islands (for birds and other ambient life). */
+  loadedCentres(): Array<{ x: number; z: number }> {
+    return this.places.filter((p) => this.slots.get(p.id)?.status === 'loaded').map((p) => ({ x: p.gamePos[0], z: p.gamePos[1] }));
   }
 
   loadedIds(): string[] {

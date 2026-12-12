@@ -27,8 +27,10 @@ export interface IslandInstance {
   readonly group: THREE.Object3D;
   /** World-space colliders for the boat (and later the player). */
   readonly colliders: readonly Collider[];
-  /** Turquoise lagoon tints for the ocean shader (world space). */
-  readonly shallows: readonly Region[];
+  /*
+   * Water colour (shallows, reefs, foam line) needs no data here: terrain
+   * meshes are on SEABED_LAYER and the SeabedMap reads them directly.
+   */
   /** Calm-water zones where swell is damped (harbours, lagoons). */
   readonly sheltered: readonly Region[];
   /** Where a boat starts or returns to (harbour mouth). */
