@@ -56,8 +56,8 @@ export const BOAT = {
   TURN_DRAG: 0.22,
   /** Sail raise/lower rate when holding W/S (fraction per second). */
   SAIL_RATE: 0.7,
-  /** Hull collision radius. */
-  RADIUS: 2.4,
+  /** Hull collision radius (matches the 1.35× visual scale of the model). */
+  RADIUS: 3.1,
   /** Fraction of normal velocity kept after hitting land (0 = dead stop). */
   RESTITUTION: 0.15,
   /**
@@ -82,7 +82,7 @@ export const BOAT = {
 } as const;
 
 export const CAMERA = {
-  FOV: 55,
+  FOV: 50,
   DISTANCE: 24,
   MIN_DISTANCE: 12,
   MAX_DISTANCE: 60,
@@ -94,13 +94,15 @@ export const CAMERA = {
   LOOK_AHEAD_S: 0.5,
   /** Seconds after a mouse drag before the camera recentres behind the boat. */
   RECENTER_DELAY_S: 2.5,
+  /** Extra distance per u/s of boat speed: the camera eases out as you pick up pace. */
+  SPEED_ZOOM: 0.55,
+  /** Fraction of the boat's roll the camera shares (a touch of motion, not seasickness). */
+  ROLL_SHARE: 0.22,
 } as const;
 
 export const WORLD = {
-  /** Fog distances. The ocean mesh must extend past FOG_FAR. */
-  FOG_NEAR: 160,
-  FOG_FAR: 760,
-  OCEAN_SIZE: 1700,
+  /** The ocean mesh must extend past the time-of-day fog far distance. */
+  OCEAN_SIZE: 1800,
   /** Islands load inside this distance and unload beyond UNLOAD. */
   ISLAND_LOAD_RADIUS: 950,
   ISLAND_UNLOAD_RADIUS: 1250,

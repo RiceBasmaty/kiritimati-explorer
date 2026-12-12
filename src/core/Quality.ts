@@ -14,13 +14,21 @@ export interface QualityLevel {
   readonly waveCount: number;
   /** Ocean grid segments per side. */
   readonly oceanSegments: number;
-  readonly antialias: boolean;
+  /** MSAA samples in the post-processing buffers (0 = off). */
+  readonly msaa: number;
+  /** Shadow map resolution (0 = shadows off). */
+  readonly shadowMapSize: number;
+  readonly bloom: boolean;
+  /** Cloud layers in the sky shader (1–3). */
+  readonly cloudLayers: number;
+  /** Seabed height map resolution. */
+  readonly seabedResolution: number;
 }
 
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { name: 'low', maxPixelRatio: 0.75, waveCount: 2, oceanSegments: 96, antialias: false },
-  { name: 'medium', maxPixelRatio: 1.25, waveCount: 3, oceanSegments: 160, antialias: true },
-  { name: 'high', maxPixelRatio: 2, waveCount: 4, oceanSegments: 224, antialias: true },
+  { name: 'low', maxPixelRatio: 0.85, waveCount: 3, oceanSegments: 128, msaa: 0, shadowMapSize: 0, bloom: false, cloudLayers: 1, seabedResolution: 512 },
+  { name: 'medium', maxPixelRatio: 1.25, waveCount: 4, oceanSegments: 176, msaa: 0, shadowMapSize: 1024, bloom: true, cloudLayers: 2, seabedResolution: 512 },
+  { name: 'high', maxPixelRatio: 2, waveCount: 4, oceanSegments: 224, msaa: 4, shadowMapSize: 2048, bloom: true, cloudLayers: 3, seabedResolution: 1024 },
 ];
 
 export interface AdaptiveQualityOptions {

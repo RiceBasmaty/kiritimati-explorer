@@ -5,24 +5,28 @@
    ========================================================================== */
 
 :root {
-  --ink: #1d2b3a;
-  --ink-soft: #4a5868;
-  --paper: #f6eddc;
-  --paper-glass: rgb(246 237 220 / 0.84);
-  --paper-edge: rgb(29 43 58 / 0.12);
-  --accent: #e0694a;
-  --accent-ink: #fff8ef;
-  --sea: #1f7a91;
-  --good: #2f7a3e;
-  --ok: #b07a12;
-  --poor: #b5412c;
+  /* Every colour derives from the game palette (src/style/palette.ts), which
+     main.ts writes as --p-<token> custom properties at boot. */
+  --ink: var(--p-ink, #24313f);
+  --ink-soft: color-mix(in srgb, var(--ink) 72%, var(--paper));
+  --paper: var(--p-whitewash, #f5efe3);
+  --paper-glass: color-mix(in srgb, var(--paper) 84%, transparent);
+  --paper-edge: color-mix(in srgb, var(--ink) 12%, transparent);
+  --accent: var(--p-roofRed, #d0573f);
+  --accent-ink: var(--paper);
+  --sea: var(--p-deepWater, #14557a);
+  --good: var(--p-foliageDark, #3f7a46);
+  --ok: color-mix(in srgb, var(--p-timber, #a0683f) 80%, var(--ink));
+  --poor: var(--p-roofRed, #d0573f);
+  --horizon: var(--p-skyHorizon, #f4d3a8);
+  --sky: var(--p-skyTop, #6aa9d9);
 
   --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   --font-ui: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   --radius: 14px;
-  --shadow: 0 1px 0 rgb(255 255 255 / 0.6) inset, 0 10px 30px -12px rgb(29 43 58 / 0.45);
+  --shadow: 0 1px 0 color-mix(in srgb, var(--paper) 60%, transparent) inset, 0 10px 30px -12px color-mix(in srgb, var(--ink) 45%, transparent);
   --gap: clamp(12px, 2vw, 22px);
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -38,7 +42,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #f3d3ae;
+  background: var(--horizon);
   color: var(--ink);
   font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
@@ -82,7 +86,7 @@ kbd {
   border-radius: 6px;
   border: 1px solid var(--paper-edge);
   border-bottom-width: 2px;
-  background: #fffaf0;
+  background: var(--paper);
   font: 600 0.78em/1.4 var(--font-ui);
   text-align: center;
   color: var(--ink);
@@ -104,7 +108,7 @@ kbd {
   inset: 0;
   display: grid;
   place-items: center;
-  background: linear-gradient(#4f8fc9, #f3d3ae 70%);
+  background: linear-gradient(var(--sky), var(--horizon) 70%);
   font: italic 600 clamp(28px, 5vw, 48px) var(--font-display);
   color: var(--paper);
   transition: opacity 0.8s var(--ease-out);
@@ -123,7 +127,7 @@ body.ready .boot-splash {
   display: grid;
   place-items: center;
   padding: var(--gap);
-  background: radial-gradient(ellipse at center, rgb(29 43 58 / 0.05), rgb(29 43 58 / 0.35));
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--ink) 5%, transparent), color-mix(in srgb, var(--ink) 35%, transparent));
   z-index: 5;
   transition: opacity 0.6s var(--ease-out);
 }
@@ -137,7 +141,7 @@ body.ready .boot-splash {
   text-align: center;
   background: var(--paper);
   border-radius: 20px;
-  box-shadow: 0 30px 80px -30px rgb(29 43 58 / 0.7);
+  box-shadow: 0 30px 80px -30px color-mix(in srgb, var(--ink) 70%, transparent);
   border: 1px solid var(--paper-edge);
   animation: rise 0.9s var(--ease-out) both;
 }
@@ -171,11 +175,11 @@ body.ready .boot-splash {
 .btn.primary {
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 8px 20px -8px rgb(224 105 74 / 0.8);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--accent) 80%, transparent);
 }
 .btn.primary:hover {
   transform: translateY(-1px);
-  box-shadow: 0 12px 24px -8px rgb(224 105 74 / 0.9);
+  box-shadow: 0 12px 24px -8px color-mix(in srgb, var(--accent) 90%, transparent);
 }
 .btn:focus-visible {
   outline: 3px solid var(--sea);
@@ -233,7 +237,7 @@ body.ready .boot-splash {
   flex: none;
 }
 .compass .dial {
-  fill: #fffaf0;
+  fill: var(--paper);
   stroke: var(--paper-edge);
   stroke-width: 1;
 }
@@ -327,7 +331,7 @@ body.ready .boot-splash {
   display: block;
   height: 6px;
   border-radius: 3px;
-  background: rgb(29 43 58 / 0.1);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
   overflow: hidden;
 }
 .sail .fill {
@@ -387,8 +391,8 @@ body.ready .boot-splash {
   width: 270px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgb(18 26 36 / 0.86);
-  color: #d8e4ee;
+  background: color-mix(in srgb, var(--ink) 90%, transparent);
+  color: var(--paper);
   font: 11px/1.45 var(--font-mono);
 }
 .debug-panel header {
@@ -406,7 +410,7 @@ body.ready .boot-splash {
 }
 .debug-panel button {
   flex: 1;
-  border: 1px solid rgb(255 255 255 / 0.2);
+  border: 1px solid color-mix(in srgb, var(--paper) 20%, transparent);
   background: transparent;
   color: inherit;
   font: inherit;

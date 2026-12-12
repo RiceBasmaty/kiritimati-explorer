@@ -1,5 +1,7 @@
 import './styles/main.css';
 import { Game } from './core/Game';
+import type { QualityLevel } from './core/Quality';
+import { applyCssPalette } from './style/palette';
 
 function showFatal(message: string): void {
   const box = document.createElement('div');
@@ -12,26 +14,33 @@ function showFatal(message: string): void {
 
 function webglAvailable(): boolean {
   try {
-    const c = document.createElement('canvas');
-    return !!c.getContext('webgl2');
+    return !!document.createElement('canvas').getContext('webgl2');
   } catch {
     return false;
   }
 }
 
 async function boot(): Promise<void> {
+  applyCssPalette();
   const container = document.getElementById('app');
   if (!container) throw new Error('#app container missing');
   if (!webglAvailable()) {
     showFatal('Your browser or device does not support WebGL 2. Try an up-to-date Chrome, Edge, Firefox or Safari.');
     return;
   }
-  const debug = new URLSearchParams(location.search).has('debug');
-  const game = new Game(container, { debug });
+  const params = new URLSearchParams(location.search);
+  const shot = params.get('shot');
+  const quality = params.get('quality') as QualityLevel['name'] | null;
+  const game = new Game(container, { debug: params.has('debug'), skipTitle: !!shot, ...(quality ? { quality } : {}) });
   if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
   await game.init();
   document.body.classList.add('ready');
 
+  if (shot) {
+    // Photo mode is dev tooling: load it only when asked for.
+    const { runPhotoMode } = await import('./dev/photoMode');
+    await runPhotoMode(game, shot);
+  }
   if (import.meta.hot) import.meta.hot.dispose(() => game.dispose());
 }
 
