@@ -135,7 +135,7 @@ void main() {
   vec3 R = reflect(-V, ns);
   float sd = max(dot(R, uSunDir), 0.0);
   float glint = pow(sd, 900.0) * 6.0 + pow(sd, 90.0) * 0.35;
-  col += uSunColor * glint * shadow * (1.0 - smoothstep(250.0, 700.0, camDist) * 0.6);
+  col += uSunColor * glint * shadow * (1.0 - smoothstep(2000.0, 6000.0, camDist) * 0.6);
 
   // --- Foam: shore line, reef surf, crests near the boat
   float n1 = vnoise(vWorldPos.xz * 0.35 + uTime * 0.25);
@@ -149,8 +149,8 @@ void main() {
   // HDR foam (×1.5) so the shoreline catches a little bloom.
   col = mix(col, uFoam * (1.1 + 0.4 * shadow), foam);
 
-  // --- Horizon haze toward the sky colour, ahead of the fog
-  col = mix(col, uSky, smoothstep(300.0, 800.0, camDist) * 0.35);
+  // --- Horizon haze toward the sky colour, ahead of the fog (metres; scaled with the fog, see timeOfDay)
+  col = mix(col, uSky, smoothstep(2500.0, 7000.0, camDist) * 0.35);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>

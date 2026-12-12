@@ -76,7 +76,8 @@ async function topDownPreset(name: string): Promise<ResolvedPreset | null> {
   return {
     name,
     description: `Top-down view of ${place.name}`,
-    boat: { x: x + radius * 1.15, z: z + radius * 0.9, headingDeg: 0, sail: 0 },
+    // At the port anchor: the boat must stay within streaming range, or the island it frames unloads.
+    boat: { x: place.pos[0], z: place.pos[1], headingDeg: 0, sail: 0 },
     simulate: 1,
     camera: { kind: 'fixed', position: { x, y: h, z }, target: { x, y: 0, z }, up: { x: 0, y: 0, z: -1 }, fov: TOPDOWN_FOV, far: h + 2000 },
     hud: false,
