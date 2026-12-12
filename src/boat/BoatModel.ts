@@ -17,6 +17,8 @@ const STATIONS: ReadonlyArray<readonly [number, number, number, number]> = [
   [3.4, 0.84, 0.42, 0.94],
 ];
 const DECK_DROP = 0.14;
+/** Height of the painted top strake below the gunwale. */
+const STRAKE = 0.16;
 const MAST_Z = -0.9;
 const MAST_HEIGHT = 7.6;
 const BOOM_HEIGHT = 1.45;
@@ -24,21 +26,29 @@ const BOOM_LENGTH = 3.9;
 const SAIL_ROWS = 6;
 const SAIL_COLS = 4;
 
-/** Cross-section outline (x, y) for a station: gunwale → bilge → keel → bilge → gunwale. */
+/** Cross-section outline (x, y) for a station: gunwale → strake → bilge → keel → bilge → strake → gunwale. */
 function section(w: number, d: number, sheer: number): Array<[number, number]> {
   return [
     [-w, sheer],
+    [-w * 0.995, sheer - STRAKE],
     [-w * 0.96, sheer * 0.2],
     [-w * 0.62, -d * 0.7],
     [0, -d],
     [w * 0.62, -d * 0.7],
     [w * 0.96, sheer * 0.2],
+    [w * 0.995, sheer - STRAKE],
     [w, sheer],
   ];
 }
 
+/** Indices of section bands painted in the accent colour (the top strake). */
+const STRAKE_BANDS = new Set([0, 7]);
+
+/** Hull geometry with two material groups: 0 = planking, 1 = painted strake. */
 function buildHull(): THREE.BufferGeometry {
-  const pos: number[] = [];
+  const hull: number[] = [];
+  const strake: number[] = [];
+  let pos = hull;
   const tri = (a: number[], b: number[], c: number[]): void => {
     pos.push(...a, ...b, ...c);
   };
@@ -48,6 +58,7 @@ function buildHull(): THREE.BufferGeometry {
     const a = section(w0, d0, h0);
     const b = section(w1, d1, h1);
     for (let i = 0; i < a.length - 1; i++) {
+      pos = STRAKE_BANDS.has(i) ? strake : hull;
       const p00 = [a[i]![0], a[i]![1], z0];
       const p01 = [a[i + 1]![0], a[i + 1]![1], z0];
       const p10 = [b[i]![0], b[i]![1], z1];
@@ -59,10 +70,13 @@ function buildHull(): THREE.BufferGeometry {
   // Transom.
   const [zt, wt, dt, ht] = STATIONS[STATIONS.length - 1]!;
   const t = section(wt, dt, ht);
+  pos = hull;
   for (let i = 1; i < t.length - 1; i++) tri([t[0]![0], t[0]![1], zt], [t[i]![0], t[i]![1], zt], [t[i + 1]![0], t[i + 1]![1], zt]);
 
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('position', new THREE.Float32BufferAttribute([...hull, ...strake], 3));
+  g.addGroup(0, hull.length / 3, 0);
+  g.addGroup(hull.length / 3, strake.length / 3, 1);
   g.computeVertexNormals();
   return g;
 }
@@ -132,14 +146,10 @@ export class BoatModel {
     this.body.rotation.order = 'YXZ';
     this.root.add(this.body);
 
-    const hull = new THREE.Mesh(buildHull(), flatMaterial('hull', { doubleSide: true }));
+    const hull = new THREE.Mesh(buildHull(), [flatMaterial('hull', { doubleSide: true }), flatMaterial('accent', { doubleSide: true })]);
     hull.name = 'hull';
     const deck = new THREE.Mesh(buildDeck(), flatMaterial('deck'));
-    // A painted stripe along the hull for a touch of character.
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.12, 6.0), flatMaterial('accent'));
-    stripe.position.set(0, 0.62, 0.2);
-    stripe.scale.set(0.985, 1, 1);
-    this.body.add(hull, deck, stripe);
+    this.body.add(hull, deck);
 
     // Cabin / seat block and tiller.
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.45, 1.4), flatMaterial('hullDark'));

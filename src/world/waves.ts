@@ -47,7 +47,24 @@ export function waveConstants(w: Wave): WaveConstants {
 
 export const WAVE_CONSTANTS: readonly WaveConstants[] = WAVES.map(waveConstants);
 
-/** Gerstner displacement of the undisturbed surface point (x, z). */
+const smoothstep = (e0: number, e1: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Distance fade for a wave, mirroring the ocean shader: short waves vanish far
+ * from the focus point (the boat) so they never alias on the coarse far grid.
+ */
+export function waveLod(k: number, distanceFromFocus: number): number {
+  const wavelength = (2 * Math.PI) / k;
+  return 1 - smoothstep(wavelength * 7, wavelength * 16, distanceFromFocus);
+}
+
+/**
+ * Gerstner displacement of the undisturbed surface point (x, z).
+ * `focusDistance` is the distance from the LOD focus (0 = full detail).
+ */
 export function gerstnerDisplacement(
   x: number,
   z: number,
@@ -55,6 +72,7 @@ export function gerstnerDisplacement(
   waveCount: number,
   amplitudeScale: number,
   out = { x: 0, y: 0, z: 0 },
+  focusDistance = 0,
 ): { x: number; y: number; z: number } {
   out.x = 0;
   out.y = 0;
@@ -63,7 +81,7 @@ export function gerstnerDisplacement(
   for (let i = 0; i < n; i++) {
     const w = WAVE_CONSTANTS[i]!;
     const f = w.k * (w.dirX * x + w.dirZ * z - w.speed * time);
-    const a = w.amplitude * amplitudeScale;
+    const a = w.amplitude * amplitudeScale * (focusDistance > 0 ? waveLod(w.k, focusDistance) : 1);
     const c = Math.cos(f);
     out.x += w.dirX * a * c;
     out.z += w.dirZ * a * c;
@@ -79,13 +97,13 @@ const tmp = { x: 0, y: 0, z: 0 };
  * invert the horizontal displacement with two fixed-point iterations (plenty at
  * these steepness values: error is millimetres).
  */
-export function waterHeight(x: number, z: number, time: number, waveCount: number, amplitudeScale: number): number {
+export function waterHeight(x: number, z: number, time: number, waveCount: number, amplitudeScale: number, focusDistance = 0): number {
   let sx = x;
   let sz = z;
   for (let i = 0; i < 2; i++) {
-    gerstnerDisplacement(sx, sz, time, waveCount, amplitudeScale, tmp);
+    gerstnerDisplacement(sx, sz, time, waveCount, amplitudeScale, tmp, focusDistance);
     sx = x - tmp.x;
     sz = z - tmp.z;
   }
-  return gerstnerDisplacement(sx, sz, time, waveCount, amplitudeScale, tmp).y;
+  return gerstnerDisplacement(sx, sz, time, waveCount, amplitudeScale, tmp, focusDistance).y;
 }

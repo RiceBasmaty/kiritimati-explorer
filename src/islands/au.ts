@@ -74,7 +74,7 @@ export const build: IslandBuilder = ({ place, originX, originZ }) => {
   // Bridge pylons stand on land already; the arch feet sit at the shoreline.
   const [hx, hz] = point(40, -12);
   const sheltered: Region[] = [{ x: hx, z: hz, radius: 260 }];
-  const [sx, sz] = point(-80, -18);
+  const [sx, sz] = point(-96, -24);
   // Spawn facing out towards the Heads.
   const spawn = { x: sx, z: sz, heading: 90 * DEG + ORIENTATION };
 
@@ -107,7 +107,7 @@ function buildOperaHouse(b: Batch): void {
     for (const [dz, size] of hall.shells) {
       // Half a hemisphere: bulges toward +z, open face toward -z.
       const g = new THREE.SphereGeometry(1, 8, 5, 0, Math.PI, 0, Math.PI / 2);
-      b.add(g, shellMat, [x + hall.dx, top, z + dz], [-0.32, 0, 0], [size * 0.42, size * 1.25, size * 0.95]);
+      b.add(g, shellMat, [x + hall.dx, top, z + dz], [-0.42, 0, 0], [size * 0.6, size * 1.05, size * 0.9]);
     }
   }
   // Small restaurant shells on the south-west corner.

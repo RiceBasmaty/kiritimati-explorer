@@ -119,3 +119,12 @@ describe('colliders', () => {
     expect(hit!.nz).toBeLessThan(0); // pushed out through the north end
   });
 });
+
+describe('wave LOD', () => {
+  it('keeps full detail near the focus and removes short waves far away', async () => {
+    const { waveLod, WAVE_CONSTANTS } = await import('./waves');
+    const shortest = WAVE_CONSTANTS[WAVE_CONSTANTS.length - 1]!;
+    expect(waveLod(shortest.k, 10)).toBe(1);
+    expect(waveLod(shortest.k, 500)).toBe(0);
+  });
+});

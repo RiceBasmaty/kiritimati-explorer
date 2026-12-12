@@ -17,6 +17,10 @@ uniform vec4 uWaves[MAX_WAVES];
 // Per-wave temporal phase (k * speed * t) mod 2π, computed on the CPU in
 // double precision so float32 never loses accuracy in long sessions.
 uniform float uPhases[MAX_WAVES];
+// Point where waves are exact (the boat). Short waves fade out with distance
+// from it: they would alias on the coarser far grid, and the CPU buoyancy
+// (evaluated at the boat) stays in exact agreement with what is drawn.
+uniform vec2 uFocus;
 
 varying vec3 vWorldPos;
 
@@ -25,10 +29,13 @@ varying vec3 vWorldPos;
 void main() {
   vec3 p = (modelMatrix * vec4(position, 1.0)).xyz;
   vec3 disp = vec3(0.0);
+  float dist = distance(p.xz, uFocus);
   for (int i = 0; i < MAX_WAVES; i++) {
     if (i >= uWaveCount) break;
     vec4 w = uWaves[i];
-    float a = w.w * uAmplitude;
+    float wavelength = 6.2831853 / w.z;
+    float lod = 1.0 - smoothstep(wavelength * 7.0, wavelength * 16.0, dist);
+    float a = w.w * uAmplitude * lod;
     float f = w.z * dot(w.xy, p.xz) - uPhases[i];
     float c = cos(f);
     disp.x += w.x * a * c;
@@ -56,6 +63,7 @@ uniform float uAmpTotal;
 // xy = centre, z = radius of the shallow lagoon tint
 uniform vec3 uShallows[MAX_SHALLOWS];
 uniform int uShallowCount;
+uniform vec2 uFocus;
 
 varying vec3 vWorldPos;
 
@@ -85,13 +93,15 @@ void main() {
   col *= 0.62 + 0.48 * diffuse;
 
   float fres = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 4.0);
-  col = mix(col, uSky, fres * 0.55);
+  col = mix(col, uSky, fres * 0.32);
 
   vec3 H = normalize(uSunDir + V);
-  float spec = pow(max(dot(n, H), 0.0), 220.0);
-  col += uSunColor * spec * 1.3;
+  float spec = pow(max(dot(n, H), 0.0), 320.0);
+  col += uSunColor * spec * 0.55;
 
-  float foam = smoothstep(0.72, 0.95, crest) * 0.55 + shore * 0.7;
+  // Crest foam only near the boat: far away it reads as noise, not foam.
+  float near = 1.0 - smoothstep(60.0, 220.0, distance(vWorldPos.xz, uFocus));
+  float foam = smoothstep(0.82, 1.0, crest) * 0.35 * near + shore * 0.7;
   col = mix(col, uFoam, clamp(foam, 0.0, 1.0));
 
   gl_FragColor = vec4(col, 1.0);

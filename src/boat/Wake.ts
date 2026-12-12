@@ -28,12 +28,12 @@ export class Wake {
   private readonly p = new THREE.Vector3();
 
   constructor() {
-    const geo = new THREE.CircleGeometry(1, 7);
+    const geo = new THREE.CircleGeometry(1, 10);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
       color: PALETTE.foam,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.32,
       depthWrite: false,
       fog: true,
     });
@@ -55,14 +55,14 @@ export class Wake {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         this.spawnTimer = Math.max(0.05, 0.32 - speed * 0.018);
-        const spread = 0.5 + speed * 0.04;
+        const spread = 0.35 + speed * 0.03;
         for (const sgn of [-1, 1]) {
           const puff = this.puffs[this.next]!;
           this.next = (this.next + 1) % MAX_PUFFS;
           puff.x = sternX + sideX * spread * sgn;
           puff.z = sternZ + sideZ * spread * sgn;
           puff.age = 0;
-          puff.size = 0.5 + speed * 0.05;
+          puff.size = 0.28 + speed * 0.025;
           puff.alive = true;
         }
       }
@@ -77,7 +77,7 @@ export class Wake {
         this.s.set(0, 0, 0);
       } else {
         const t = puff.age / LIFETIME;
-        const r = puff.size * (1 + t * 2.2) * (1 - t * t);
+        const r = puff.size * (1 + t * 3) * (1 - t * t);
         this.s.set(r, 1, r);
       }
       this.p.set(puff.x, heightAt(puff.x, puff.z) + 0.06, puff.z);

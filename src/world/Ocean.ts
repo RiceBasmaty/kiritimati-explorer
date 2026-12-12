@@ -10,6 +10,29 @@ import { PALETTE } from '../kit/palette';
 import { MAX_SHALLOWS, MAX_WAVES, oceanFragmentShader, oceanVertexShader } from './oceanShader';
 import { WAVE_CONSTANTS, waterHeight } from './waves';
 
+/**
+ * Grid spacing at the centre relative to a uniform grid. The grid is warped
+ * with f(u) = a·u + (1 − a)·u³ so detail concentrates around the boat
+ * (spacing × a at the centre, × (3 − 2a) at the edge, hidden by fog).
+ */
+const GRID_CENTRE_DENSITY = 0.3;
+
+function buildOceanGrid(size: number, segments: number): THREE.PlaneGeometry {
+  const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+  geo.rotateX(-Math.PI / 2);
+  const half = size / 2;
+  const a = GRID_CENTRE_DENSITY;
+  const warp = (v: number): number => {
+    const u = Math.abs(v) / half;
+    return Math.sign(v) * half * (a * u + (1 - a) * u * u * u);
+  };
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, warp(pos.getX(i)), 0, warp(pos.getZ(i)));
+  pos.needsUpdate = true;
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 export interface Shallow {
   x: number;
   z: number;
@@ -24,6 +47,8 @@ export class Ocean {
   private waveCount = MAX_WAVES;
   private amplitude = 1;
   private time = 0;
+  private focusX = 0;
+  private focusZ = 0;
 
   constructor(sunDirection: THREE.Vector3, quality: QualityLevel) {
     const waves = Array.from({ length: MAX_WAVES }, (_, i) => {
@@ -43,6 +68,7 @@ export class Ocean {
           uAmplitude: { value: 1 },
           uWaves: { value: waves },
           uPhases: { value: new Array<number>(MAX_WAVES).fill(0) },
+          uFocus: { value: new THREE.Vector2() },
           uAmpTotal: { value: 1 },
           uDeep: { value: new THREE.Color(PALETTE.waterDeep) },
           uMid: { value: new THREE.Color(PALETTE.waterMid) },
@@ -70,9 +96,8 @@ export class Ocean {
     this.updateAmpTotal();
     if (q.oceanSegments !== this.segments) {
       this.segments = q.oceanSegments;
-      this.cellSize = WORLD.OCEAN_SIZE / this.segments;
-      const geo = new THREE.PlaneGeometry(WORLD.OCEAN_SIZE, WORLD.OCEAN_SIZE, this.segments, this.segments);
-      geo.rotateX(-Math.PI / 2);
+      const geo = buildOceanGrid(WORLD.OCEAN_SIZE, this.segments);
+      this.cellSize = (WORLD.OCEAN_SIZE / this.segments) * GRID_CENTRE_DENSITY;
       this.mesh.geometry.dispose();
       this.mesh.geometry = geo;
     }
@@ -94,11 +119,14 @@ export class Ocean {
 
   update(time: number, focusX: number, focusZ: number): void {
     this.time = time;
+    this.focusX = focusX;
+    this.focusZ = focusZ;
     const phases = this.material.uniforms['uPhases']!.value as number[];
     for (let i = 0; i < MAX_WAVES; i++) {
       const w = WAVE_CONSTANTS[i];
       phases[i] = w ? (w.k * w.speed * time) % TAU : 0;
     }
+    (this.material.uniforms['uFocus']!.value as THREE.Vector2).set(focusX, focusZ);
     this.mesh.position.set(
       Math.round(focusX / this.cellSize) * this.cellSize,
       0,
@@ -108,7 +136,8 @@ export class Ocean {
 
   /** Height of the visible water surface at (x, z), for buoyancy. */
   heightAt(x: number, z: number, time = this.time): number {
-    return waterHeight(x, z, time, this.waveCount, this.amplitude);
+    const d = Math.hypot(x - this.focusX, z - this.focusZ);
+    return waterHeight(x, z, time, this.waveCount, this.amplitude, d);
   }
 
   private updateAmpTotal(): void {
