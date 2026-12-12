@@ -45,6 +45,17 @@ export interface Place {
   architecture: readonly string[];
   facts: readonly Fact[];
   stamp: Stamp;
+  /**
+   * Game units per real metre inside the walkable zone (the island's own
+   * scale, independent of the compressed world map). Atolls are scaled up a
+   * lot relative to the map; large islands much less, with a lens beyond the
+   * walkable zone (see tools/geo).
+   */
+  islandScale?: number;
+  /** [lonMin, latMin, lonMax, latMax] (0–360) of the full-detail area. */
+  walkableZone?: readonly [number, number, number, number];
+  /** Offline geodata pipeline settings (tools/geo/build.py). Opaque to the game. */
+  geo?: Readonly<Record<string, unknown>> & { bbox: readonly [number, number, number, number] };
 }
 
 export const VERIFY_PREFIX = '// VERIFY';
@@ -103,6 +114,22 @@ export function validatePlaces(data: unknown): string[] {
     const facts = p['facts'];
     if (!Array.isArray(facts) || facts.length < 3 || facts.length > 5 || !facts.every((f) => typeof f === 'string' && f.trim() !== '')) {
       err(where, 'facts must be 3–5 non-empty strings');
+    }
+
+    const bbox4 = (v: unknown): v is number[] => Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === 'number' && Number.isFinite(n)) && v[0]! < v[2]! && v[1]! < v[3]!;
+    const scale = p['islandScale'];
+    const walk = p['walkableZone'];
+    const geo = p['geo'];
+    if (scale !== undefined && (typeof scale !== 'number' || !(scale > 0) || scale > 1)) err(where, 'islandScale must be a number in (0, 1] (game units per metre)');
+    if (walk !== undefined && !bbox4(walk)) err(where, 'walkableZone must be [lonMin, latMin, lonMax, latMax] (0–360)');
+    if (geo !== undefined) {
+      if (!isObject(geo) || !bbox4(geo['bbox'])) err(where, 'geo.bbox must be [lonMin, latMin, lonMax, latMax] (0–360)');
+      else {
+        if (scale === undefined || walk === undefined) err(where, 'geo requires islandScale and walkableZone');
+        const b = geo['bbox'] as number[];
+        if (bbox4(walk) && (walk[0]! < b[0]! || walk[1]! < b[1]! || walk[2]! > b[2]! || walk[3]! > b[3]!)) err(where, 'walkableZone must lie inside geo.bbox');
+        if (typeof lon === 'number' && typeof lat === 'number' && (lon < b[0]! || lon > b[2]! || lat < b[1]! || lat > b[3]!)) err(where, 'lon360/lat (the anchor) must lie inside geo.bbox');
+      }
     }
 
     const stamp = p['stamp'];

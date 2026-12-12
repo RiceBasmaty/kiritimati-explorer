@@ -5,3 +5,6 @@ dist/
 .vite/
 coverage/
 shots/
+tools/geo/.cache/
+tools/geo/.venv/
+__pycache__/

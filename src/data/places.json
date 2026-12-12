@@ -11,11 +11,24 @@
       "capital": "Canberra",
       "lon360": 151.21,
       "lat": -33.86,
-      "gamePos": [0, 0],
+      "gamePos": [
+        0,
+        0
+      ],
       "detail": "hero",
+      "islandScale": 0.12,
+      "walkableZone": [
+        151.2,
+        -33.866,
+        151.222,
+        -33.85
+      ],
       "flag": "/flags/au.svg",
       "landmark": "Sydney Opera House and Sydney Harbour Bridge",
-      "architecture": ["colonial_church", "pier"],
+      "architecture": [
+        "colonial_church",
+        "pier"
+      ],
       "facts": [
         "Sydney is built around Port Jackson, one of the largest natural harbours in the world.",
         "The Gadigal people of the Eora Nation are the Traditional Custodians of the land around Sydney Cove, and Aboriginal people have lived in the region for tens of thousands of years.",
@@ -23,7 +36,62 @@
         "The Sydney Harbour Bridge opened in 1932; Sydneysiders nicknamed it 'the Coathanger'.",
         "Sydney is Australia's largest city, but the national capital is Canberra."
       ],
-      "stamp": { "shape": "circle", "color": "#1f5fa8", "label": "SYDNEY" }
+      "stamp": {
+        "shape": "circle",
+        "color": "#1f5fa8",
+        "label": "SYDNEY"
+      },
+      "geo": {
+        "bbox": [
+          151.165,
+          -33.885,
+          151.3,
+          -33.795
+        ],
+        "maxRadius": 480,
+        "simplifyM": 2.5,
+        "verticalExaggeration": 1.3,
+        "dem": "glo30",
+        "demOpen": 5,
+        "dropWidth": 7,
+        "beachWidth": 1.5,
+        "coastFade": 1.2,
+        "fineCell": 1.0,
+        "buildings": true,
+        "treePoints": true,
+        "flora": "temperate",
+        "dock": [
+          151.2108,
+          -33.8592
+        ],
+        "heroExclude": [
+          [
+            151.2153,
+            -33.8568,
+            130
+          ],
+          [
+            151.2105,
+            -33.8614,
+            35
+          ],
+          [
+            151.2091,
+            -33.8705,
+            40
+          ],
+          [
+            151.2257,
+            -33.8549,
+            60
+          ],
+          [
+            151.21,
+            -33.8475,
+            45
+          ]
+        ]
+      }
     },
     {
       "id": "nf",
@@ -34,11 +102,24 @@
       "capital": "Kingston",
       "lon360": 167.95,
       "lat": -29.04,
-      "gamePos": [650, -320],
+      "gamePos": [
+        650,
+        -320
+      ],
       "detail": "harbour",
+      "islandScale": 0.018,
+      "walkableZone": [
+        167.94,
+        -29.062,
+        167.97,
+        -29.05
+      ],
       "flag": "/flags/nf.svg",
       "landmark": "Kingston's Georgian convict-era buildings",
-      "architecture": ["colonial_church", "pier"],
+      "architecture": [
+        "colonial_church",
+        "pier"
+      ],
       "facts": [
         "Norfolk Island is an external territory of Australia.",
         "Many islanders descend from the Bounty mutineers and their Tahitian companions, whose descendants moved here from Pitcairn Island in 1856.",
@@ -46,7 +127,30 @@
         "The Norfolk Island pine grows only here naturally and appears on the island's flag.",
         "// VERIFY Kingston's historic area is part of the Australian Convict Sites World Heritage listing (2010)."
       ],
-      "stamp": { "shape": "oval", "color": "#2f7a3e", "label": "NORFOLK IS." }
+      "stamp": {
+        "shape": "oval",
+        "color": "#2f7a3e",
+        "label": "NORFOLK IS."
+      },
+      "geo": {
+        "bbox": [
+          167.9,
+          -29.14,
+          168.01,
+          -28.99
+        ],
+        "simplifyM": 10,
+        "verticalExaggeration": 2.5,
+        "dem": "glo30",
+        "demOpen": 3,
+        "dropWidth": 14,
+        "landCover": true,
+        "flora": "norfolk",
+        "dock": [
+          167.9565,
+          -29.0573
+        ]
+      }
     },
     {
       "id": "nc",
@@ -57,11 +161,25 @@
       "capital": "Nouméa",
       "lon360": 166.45,
       "lat": -22.27,
-      "gamePos": [600, -850],
+      "gamePos": [
+        600,
+        -850
+      ],
       "detail": "harbour",
+      "islandScale": 0.004,
+      "walkableZone": [
+        166.41,
+        -22.31,
+        166.48,
+        -22.25
+      ],
       "flag": "/flags/nc.svg",
       "landmark": "Kanak grande case (chief's house) with its carved rooftop spire",
-      "architecture": ["grande_case", "pier", "market_stall"],
+      "architecture": [
+        "grande_case",
+        "pier",
+        "market_stall"
+      ],
       "facts": [
         "New Caledonia is a French overseas collectivity with a special status and its own congress and government.",
         "The Kanak are its Indigenous people; about two in five residents identify as Kanak.",
@@ -69,7 +187,66 @@
         "A Kanak grande case is a round house with a tall conical thatched roof, crowned by a carved spire called a flèche faîtière.",
         "Its lagoons and reefs were inscribed as a UNESCO World Heritage Site in 2008."
       ],
-      "stamp": { "shape": "rect", "color": "#7a3f9a", "label": "NOUMÉA" }
+      "stamp": {
+        "shape": "rect",
+        "color": "#7a3f9a",
+        "label": "NOUMÉA"
+      },
+      "geo": {
+        "bbox": [
+          163.55,
+          -22.75,
+          166.95,
+          -19.5
+        ],
+        "maxRadius": [
+          [
+            0,
+            420
+          ],
+          [
+            30,
+            270
+          ],
+          [
+            90,
+            280
+          ],
+          [
+            150,
+            300
+          ],
+          [
+            180,
+            320
+          ],
+          [
+            225,
+            430
+          ],
+          [
+            270,
+            560
+          ],
+          [
+            315,
+            650
+          ]
+        ],
+        "simplifyM": 60,
+        "verticalExaggeration": 4,
+        "dem": "glo90",
+        "dropWidth": 10,
+        "passWidth": 6,
+        "lagoonDepth": 3.5,
+        "landCover": true,
+        "flora": "tropical",
+        "chartTolerance": 1.2,
+        "dock": [
+          166.44,
+          -22.2725
+        ]
+      }
     },
     {
       "id": "vu",
@@ -80,11 +257,25 @@
       "capital": "Port Vila",
       "lon360": 168.32,
       "lat": -17.73,
-      "gamePos": [900, -1350],
+      "gamePos": [
+        900,
+        -1350
+      ],
       "detail": "harbour",
+      "islandScale": 0.01,
+      "walkableZone": [
+        168.29,
+        -17.76,
+        168.34,
+        -17.72
+      ],
       "flag": "/flags/vu.svg",
       "landmark": "A nakamal meeting ground under a banyan tree",
-      "architecture": ["nakamal", "pier", "market_stall"],
+      "architecture": [
+        "nakamal",
+        "pier",
+        "market_stall"
+      ],
       "facts": [
         "Vanuatu became independent in 1980; before that it was the New Hebrides, jointly ruled by Britain and France.",
         "More than 100 local languages are spoken across its islands; Bislama, English and French are the official languages.",
@@ -92,7 +283,52 @@
         "Vanuatu sand drawing is recognised by UNESCO as Intangible Cultural Heritage.",
         "// VERIFY The land-diving ritual (naghol) of Pentecost Island is often cited as an inspiration for modern bungee jumping."
       ],
-      "stamp": { "shape": "circle", "color": "#c8102e", "label": "PORT VILA" }
+      "stamp": {
+        "shape": "circle",
+        "color": "#c8102e",
+        "label": "PORT VILA"
+      },
+      "geo": {
+        "bbox": [
+          168.08,
+          -17.85,
+          168.62,
+          -17.4
+        ],
+        "maxRadius": [
+          [
+            0,
+            280
+          ],
+          [
+            90,
+            280
+          ],
+          [
+            180,
+            280
+          ],
+          [
+            225,
+            230
+          ],
+          [
+            270,
+            280
+          ]
+        ],
+        "simplifyM": 25,
+        "verticalExaggeration": 3,
+        "dem": "glo90",
+        "dropWidth": 12,
+        "passWidth": 6,
+        "landCover": true,
+        "flora": "tropical",
+        "dock": [
+          168.3105,
+          -17.7435
+        ]
+      }
     },
     {
       "id": "fj",
@@ -103,11 +339,27 @@
       "capital": "Suva",
       "lon360": 178.44,
       "lat": -18.14,
-      "gamePos": [1650, -1400],
+      "gamePos": [
+        1650,
+        -1400
+      ],
       "detail": "hero",
+      "islandScale": 0.006,
+      "walkableZone": [
+        178.4,
+        -18.16,
+        178.47,
+        -18.1
+      ],
       "flag": "/flags/fj.svg",
       "landmark": "A bure village by the beach",
-      "architecture": ["bure", "market_stall", "colonial_church", "canoe", "palm"],
+      "architecture": [
+        "bure",
+        "market_stall",
+        "colonial_church",
+        "canoe",
+        "palm"
+      ],
       "facts": [
         "Fiji is made up of more than 300 islands, roughly a third of them inhabited.",
         "Fiji became independent from Britain in 1970.",
@@ -115,7 +367,32 @@
         "When visiting a village, guests traditionally present yaqona (kava root) to the chief in a ceremony called sevusevu.",
         "'Bula!' is the everyday Fijian greeting; English, iTaukei (Fijian) and Fiji Hindi are all widely spoken."
       ],
-      "stamp": { "shape": "oval", "color": "#0a8fb8", "label": "SUVA" }
+      "stamp": {
+        "shape": "oval",
+        "color": "#0a8fb8",
+        "label": "SUVA"
+      },
+      "geo": {
+        "bbox": [
+          177.2,
+          -18.32,
+          178.75,
+          -17.25
+        ],
+        "maxRadius": 400,
+        "simplifyM": 50,
+        "verticalExaggeration": 4,
+        "dem": "glo90",
+        "dropWidth": 10,
+        "passWidth": 8,
+        "landCover": true,
+        "flora": "tropical",
+        "chartTolerance": 1.0,
+        "dock": [
+          178.4235,
+          -18.13
+        ]
+      }
     },
     {
       "id": "tv",
@@ -126,11 +403,25 @@
       "capital": "Funafuti",
       "lon360": 179.19,
       "lat": -8.52,
-      "gamePos": [1700, -2150],
+      "gamePos": [
+        1700,
+        -2150
+      ],
       "detail": "harbour",
+      "islandScale": 0.016,
+      "walkableZone": [
+        179.18,
+        -8.54,
+        179.21,
+        -8.5
+      ],
       "flag": "/flags/tv.svg",
       "landmark": "The maneapa, the island community hall",
-      "architecture": ["maneaba", "canoe", "palm"],
+      "architecture": [
+        "maneaba",
+        "canoe",
+        "palm"
+      ],
       "facts": [
         "Tuvalu is one of the world's smallest countries by population, with roughly 11,000 people on nine low-lying islands.",
         "Formerly the Ellice Islands, it became independent from Britain in 1978.",
@@ -138,7 +429,32 @@
         "Each island has a maneapa, a community hall used for meetings, feasts and fatele dancing.",
         "Licensing its internet domain, .tv, is an important source of government revenue."
       ],
-      "stamp": { "shape": "rect", "color": "#d97a00", "label": "FUNAFUTI" }
+      "stamp": {
+        "shape": "rect",
+        "color": "#d97a00",
+        "label": "FUNAFUTI"
+      },
+      "geo": {
+        "bbox": [
+          178.98,
+          -8.68,
+          179.26,
+          -8.39
+        ],
+        "simplifyM": 6,
+        "terrain": "profile",
+        "dropWidth": 14,
+        "passWidth": 8,
+        "lagoonDepth": 3.2,
+        "flora": "atoll",
+        "dock": [
+          179.1955,
+          -8.5235
+        ],
+        "lagoon": "hull",
+        "beachWidth": 1.0,
+        "hullRatio": 0.3
+      }
     },
     {
       "id": "ki",
@@ -149,11 +465,25 @@
       "capital": "South Tarawa",
       "lon360": 172.98,
       "lat": 1.33,
-      "gamePos": [1300, -2850],
+      "gamePos": [
+        1300,
+        -2850
+      ],
       "detail": "harbour",
+      "islandScale": 0.015,
+      "walkableZone": [
+        172.92,
+        1.33,
+        173.02,
+        1.37
+      ],
       "flag": "/flags/ki.svg",
       "landmark": "A maneaba meeting house",
-      "architecture": ["maneaba", "canoe", "palm"],
+      "architecture": [
+        "maneaba",
+        "canoe",
+        "palm"
+      ],
       "facts": [
         "Kiribati (pronounced 'Kiri-bas') is spread over 33 atolls and reef islands spanning millions of square kilometres of ocean.",
         "Kiribati became independent from Britain in 1979; its name is the local rendering of 'Gilberts'.",
@@ -161,7 +491,34 @@
         "In 1995 Kiribati moved the International Date Line eastward so the whole country shares the same calendar day.",
         "// VERIFY Kiribati is often described as the only country located in all four hemispheres."
       ],
-      "stamp": { "shape": "circle", "color": "#b5121b", "label": "TARAWA" }
+      "stamp": {
+        "shape": "circle",
+        "color": "#b5121b",
+        "label": "TARAWA"
+      },
+      "geo": {
+        "bbox": [
+          172.88,
+          1.3,
+          173.22,
+          1.76
+        ],
+        "maxRadius": 400,
+        "simplifyM": 8,
+        "terrain": "profile",
+        "dropWidth": 14,
+        "passWidth": 8,
+        "lagoonDepth": 3.2,
+        "flora": "atoll",
+        "dock": [
+          172.933,
+          1.352
+        ],
+        "lagoon": "hull",
+        "beachWidth": 1.0,
+        "hullRatio": 0.25,
+        "reefMaxWidth": 8
+      }
     },
     {
       "id": "ki-kiritimati",
@@ -172,11 +529,25 @@
       "capital": "London",
       "lon360": 202.6,
       "lat": 1.87,
-      "gamePos": [2300, -2900],
+      "gamePos": [
+        2300,
+        -2900
+      ],
       "detail": "hero",
+      "islandScale": 0.01,
+      "walkableZone": [
+        202.5,
+        1.97,
+        202.55,
+        2.0
+      ],
       "flag": "/flags/ki.svg",
       "landmark": "The maneaba at the water's edge, facing the first sunrise",
-      "architecture": ["maneaba", "canoe", "palm"],
+      "architecture": [
+        "maneaba",
+        "canoe",
+        "palm"
+      ],
       "facts": [
         "Kiritimati (Christmas Island) is part of Kiribati and one of the largest coral atolls in the world by land area.",
         "Its clocks are set to UTC+14, so it is among the first inhabited places on Earth to welcome each new year.",
@@ -184,7 +555,31 @@
         "Its main village is called London; others include Tabwakea, Banana and Poland.",
         "The atoll's lagoon flats and huge seabird colonies attract anglers and birdwatchers."
       ],
-      "stamp": { "shape": "circle", "color": "#e8a20c", "label": "KIRITIMATI · NEW YEAR" }
+      "stamp": {
+        "shape": "circle",
+        "color": "#e8a20c",
+        "label": "KIRITIMATI · NEW YEAR"
+      },
+      "geo": {
+        "bbox": [
+          202.38,
+          1.65,
+          202.88,
+          2.08
+        ],
+        "simplifyM": 15,
+        "terrain": "profile",
+        "dropWidth": 16,
+        "passWidth": 6,
+        "lagoonDepth": 2.5,
+        "flora": "atoll",
+        "dock": [
+          202.527,
+          1.985
+        ],
+        "lagoon": "close",
+        "beachWidth": 1.0
+      }
     }
   ]
 }
