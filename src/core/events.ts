@@ -13,4 +13,5 @@ export type GameEvents = {
   'boat:collided': { speed: number };
   'place:near': { placeId: string; distance: number };
   'place:left': { placeId: string };
+  'trigger:entered': { id: string };
 };

@@ -1,95 +1,371 @@
 /**
- * Sydney Harbour — stylised interpretation, not a replica.
+ * Sydney Harbour (Port Jackson) from real data.
  *
- * Terrain is a heightfield from the signed distance to hand-drawn coastline
- * polygons: sandy coves and gentle slopes inside the harbour, intentional
- * sandstone cliffs at the Heads. Landmarks: the Opera House (shells cut from
- * spheres, as in the real design), the Harbour Bridge (through-arch with
- * granite pylons), a banded CBD skyline with Sydney Tower, the North Shore and
- * the striped lighthouse at South Head.
+ * Terrain, coastline, parks and OSM building footprints are baked by
+ * tools/geo (public/world/au.bin). This module adds the hand-modelled hero
+ * landmarks at their real positions (projected with the island's lens, so
+ * they line up with the baked coast), OSM street trees, the spawn in Sydney
+ * Cove, the sheltered inner harbour and the tutorial goal at the Heads.
  *
- * Authoring frame: harbour runs west → east along +x, opening to the ocean at
- * x ≈ 160; the scene is rotated by ORIENTATION so the Heads face north-east
- * (good for the south-east trade wind).
+ * Scale: inside the walkable zone 1 m = 0.12 units (`islandScale`), so
+ * landmarks keep their real footprints and relative heights, with one
+ * exception: the Harbour Bridge is stretched vertically so the deck clears
+ * the boat's mast (the boat is drawn far larger than a real yacht at this
+ * scale). Its plan (pylons on Dawes Point and Milsons Point) is true.
  */
 import * as THREE from 'three';
-import { DEG, seededRandom, smoothstep } from '../core/math';
+import { DEG, seededRandom } from '../core/math';
 import { Batch } from '../kit/batch';
-import { insidePolygon, rotatePolygon, signedDistance, type Polygon } from '../kit/land';
-import { addFlag, addHouse, addRock, addTower, addTree } from '../kit/props';
-import { buildTerrain, noise2D } from '../kit/terrain';
+import { addFlag, addRock } from '../kit/props';
 import { shade } from '../style/palette';
-import { polygonCollider } from '../world/colliders';
-import { disposeObject } from './dispose';
-import type { IslandBuilder, Region } from './types';
+import { circleCollider } from '../world/colliders';
+import { IslandData } from '../world/worldData';
+import { buildCity } from './buildings';
+import { buildRealIsland, type Decoration } from './real';
+import type { IslandBuilder, IslandBuildContext } from './types';
+import type { Plant } from './vegetation';
 
-const ORIENTATION = -35 * DEG;
+/** Real-world anchors (lon, lat; WGS84). */
+const SITES = {
+  // OSM footprint centroid of the Opera House podium; long axis 9° east of north.
+  opera: { lon: 151.21512, lat: -33.85711, bearing: 9 },
+  // Water crossing of the Bradfield Highway (Overture/OSM): 460 m at 27.5°. Pylons stand just beyond each shore.
+  bridge: { lon: 151.21065, lat: -33.85226, bearing: 27.5, pylonSpanM: 503 },
+  // OSM footprint of Customs House, long axis east–west, facing Circular Quay.
+  customs: { lon: 151.21064, lat: -33.86134, bearing: 96 },
+  sydneyTower: { lon: 151.2089, lat: -33.8705 }, // VERIFY: position of Sydney Tower Eye
+  // OSM footprint of Fort Denison: 82 × 27 m island, long axis 57°.
+  denison: { lon: 151.22562, lat: -33.85486, bearing: 57 },
+  lunaPark: { lon: 151.2099, lat: -33.8481, bearing: 175 }, // VERIFY: gateway position and the direction it faces (toward the harbour)
+  hornby: { lon: 151.2878, lat: -33.8338 }, // VERIFY: Hornby Lighthouse, South Head
+  spawn: { lon: 151.2105, lat: -33.8582 }, // Sydney Cove, off Circular Quay
+  heads: { lon: 151.2985, lat: -33.8275 }, // just outside the Heads
+  innerHarbour: { lon: 151.2235, lat: -33.8525 },
+} as const;
 
-const SOUTH_SHORE: Polygon = [
-  [-480, 40], [-260, 42], [-200, 32], [-132, 28], [-100, 34], [-82, 46], [-62, 46],
-  [-56, 22], [-50, -6], [-30, -6], [-26, 24], [-6, 40], [30, 32], [80, 26], [120, 30],
-  [150, 10], [172, 16], [178, 60], [196, 300], [210, 480], [-480, 480],
-];
-const NORTH_SHORE: Polygon = [
-  [-480, -40], [-210, -42], [-132, -48], [-80, -52], [-20, -66], [40, -58], [100, -62],
-  [134, -44], [160, -50], [176, -92], [196, -340], [210, -480], [-480, -480],
-];
-const WEST_CAP: Polygon = [[-560, -46], [-470, -46], [-470, 46], [-560, 46]];
-const SHORES = [SOUTH_SHORE, NORTH_SHORE, WEST_CAP];
+/** Real heights in metres. */
+const HEIGHTS = {
+  operaShell: 67, // VERIFY: highest shell above sea level
+  bridgeDeck: 49,
+  customs: 25, // VERIFY
+  sydneyTower: 309,
+  sydneyTowerTurret: 250, // VERIFY: base of the observation turret
+} as const;
 
-const OPERA = { x: -40, z: 12 };
-const BRIDGE_X = -132;
+/** Minimum deck clearance in game units (mast ≈ 10.5 units). */
+const BRIDGE_DECK_CLEARANCE = 12.6;
 
-/** Ground height in the authoring frame. */
-function height(x: number, z: number): number {
-  const sd = signedDistance(x, z, SHORES);
-  if (sd < 0) return Math.max(-12, sd * 0.42);
-  // Cliffs at the Heads (intentional), soft beaches and slopes elsewhere.
-  const heads = smoothstep(95, 135, x);
-  const ramp = 3 - heads * 2.4;
-  let h = Math.min(1, sd / ramp) * (0.8 + heads * 4) + smoothstep(ramp, ramp + 22, sd) * (3.2 + heads * 2);
-  // Rolling hills inland.
-  h += smoothstep(30, 140, sd) * (noise2D(x * 0.012, z * 0.012, 3) - 0.35) * 14;
-  return h;
-}
+export const build: IslandBuilder = async (ctx) => {
+  const data = await IslandData.load('au');
+  return buildRealIsland(ctx, data, { decorate: decorateSydney, vegetation: { max: 2500, scale: 0.42 } });
+};
 
-/** Flat building pads: buildings sit at the local ground height. */
-const groundAt = (x: number, z: number): number => Math.max(0.3, height(x, z));
+function decorateSydney(data: IslandData, root: THREE.Group, ctx: IslandBuildContext): Decoration {
+  const proj = data.projection;
+  const at = (s: { lon: number; lat: number }): [number, number] => proj.toGame(s.lon, s.lat);
+  const scaleAt = (s: { lon: number; lat: number }): number => proj.scaleAt(s.lon, s.lat);
+  const ground = (x: number, z: number): number => Math.max(0.2, data.height(x, z));
 
-export const build: IslandBuilder = ({ place, originX, originZ }) => {
-  const rng = seededRandom(1932);
-  const root = new THREE.Group();
-  root.name = `island:${place.id}`;
-  root.position.set(originX, 0, originZ);
-  root.rotation.y = -ORIENTATION;
+  // City from OSM footprints (hero sites were excluded at bake time).
+  const city = buildCity(data);
+  root.add(city.group);
 
-  root.add(buildTerrain({ minX: -470, maxX: 250, minZ: -470, maxZ: 470, step: 5, height, cullBelow: -7, seed: 4 }));
+  root.add(operaHouse(at(SITES.opera), scaleAt(SITES.opera), ground));
+  root.add(harbourBridge(at(SITES.bridge), scaleAt(SITES.bridge)));
+  root.add(customsHouse(at(SITES.customs), scaleAt(SITES.customs), ground));
+  root.add(sydneyTower(at(SITES.sydneyTower), scaleAt(SITES.sydneyTower), ground));
+  root.add(fortDenison(at(SITES.denison), scaleAt(SITES.denison)));
+  root.add(lunaParkGate(at(SITES.lunaPark), scaleAt(SITES.lunaPark), ground));
+  root.add(hornbyLight(at(SITES.hornby), data));
 
-  const b = new Batch(150);
-  buildOperaHouse(b);
-  buildBridge(b);
-  buildCity(b, rng);
-  buildNorthShore(b, rng);
-  buildHeads(b, rng);
-  root.add(b.build('sydney'));
-
-  const toWorld = (p: Polygon): Array<[number, number]> => rotatePolygon(p, ORIENTATION).map(([x, z]) => [x + originX, z + originZ]);
-  const point = (x: number, z: number): [number, number] => toWorld([[x, z]])[0]!;
-  const [hx, hz] = point(10, -12);
-  const sheltered: Region[] = [{ x: hx, z: hz, radius: 280 }];
-  const [sx, sz] = point(-96, -24);
+  const { originX: ox, originZ: oz } = ctx;
+  const [dx, dz] = at(SITES.denison);
+  const [hx, hz] = at(SITES.heads);
+  const [ix, iz] = at(SITES.innerHarbour);
 
   return {
-    group: root,
-    colliders: SHORES.map((p) => polygonCollider(toWorld(p))),
-    sheltered,
-    spawn: { x: sx, z: sz, heading: 90 * DEG + ORIENTATION },
-    dispose: () => disposeObject(root),
+    colliders: [circleCollider(ox + dx, oz + dz, 5.5)],
+    sheltered: [{ x: ox + ix, z: oz + iz, radius: 230 }],
+    spawn: spawnInCove(data, at(SITES.spawn), ox, oz),
+    triggers: [
+      {
+        id: 'au:heads',
+        x: ox + hx,
+        z: oz + hz,
+        radius: 45,
+        message: '<strong>Through the Heads.</strong> Open Pacific ahead: the harbour tutorial is complete. Press <kbd>M</kbd> for the chart.',
+      },
+    ],
+    plants: streetTrees(data),
   };
-};
+}
+
+/** Start in open water in Sydney Cove, bow to the north (toward the harbour). */
+function spawnInCove(data: IslandData, [x, z]: [number, number], ox: number, oz: number): { x: number; z: number; heading: number } {
+  let pz = z;
+  for (let i = 0; i < 40 && data.height(x, pz) > -1.2; i++) pz -= 1;
+  return { x: ox + x, z: oz + pz, heading: 0 };
+}
+
+/** OSM-mapped trees (parks, streets): the Botanic Garden, the Domain, Barangaroo Reserve. */
+function streetTrees(data: IslandData): Plant[] {
+  const rng = seededRandom(1788);
+  const out: Plant[] = [];
+  for (const [x, z] of data.trees()) {
+    const d = Math.hypot(x, z);
+    // Thin with distance: every tree near the harbour, a sparse fringe beyond.
+    if (d > 420 || (d > 220 && rng() > 0.35)) continue;
+    const h = data.height(x, z);
+    if (h < 0.3) continue;
+    out.push({ species: rng() < 0.45 ? 'broadleaf' : 'roundTree', x, y: h - 0.1, z, scale: 0.32 + rng() * 0.16, rot: rng() * Math.PI * 2 });
+    if (out.length >= 4500) break;
+  }
+  return out;
+}
+
+/** Place a group built in a local frame (forward = −z = north) at an island-local position and bearing. */
+function place(g: THREE.Object3D, [x, z]: [number, number], y: number, bearingDeg: number, scale: THREE.Vector3Like | number = 1): THREE.Object3D {
+  g.position.set(x, y, z);
+  g.rotation.y = -bearingDeg * DEG;
+  if (typeof scale === 'number') g.scale.setScalar(scale);
+  else g.scale.set(scale.x, scale.y, scale.z);
+  return g;
+}
 
 // ---------------------------------------------------------------------------
 // Opera House
+// ---------------------------------------------------------------------------
+
+
+/**
+ * Authored in "design units" around the podium centre (podium 21 × 31,
+ * opening of the shells to the north), then scaled to the real footprint
+ * (≈ 115 × 170 m) and height.
+ */
+function operaHouse(pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
+  const b = new Batch(400);
+  const podiumH = 3.2;
+  const podiumTone = shade('sand', 1.0, 'timber', 0.1);
+  b.add(new THREE.BoxGeometry(21, podiumH + 2, 31), podiumTone, [0, podiumH / 2 - 1.4, 0], [0, 0, 0], 1, { ao: 2 });
+  // Monumental steps on the city (south) side.
+  for (let i = 0; i < 4; i++) b.add(new THREE.BoxGeometry(17, 0.8, 2.2), podiumTone, [0, 0.4 + i * 0.7, 17.5 - i * 1.6]);
+  const top = podiumH - 0.4;
+  const tile = shade('whitewash', 1);
+  const tileAlt = shade('whitewash', 0.92, 'sand', 0.25);
+  const tiles = { faceColor: (_x: number, _y: number, _z: number, f: number) => ((f >> 1) % 3 === 0 ? tileAlt : tile), jitter: 0.015, doubleSide: true } as const;
+  // Two halls side by side (Concert Hall west, the larger); shells step down toward the south.
+  const halls = [
+    { dx: -5.2, shells: [[-12.5, 9.5, 7.5, 15.5], [-6.5, 8.5, 6.5, 12.5], [-1.5, 7.2, 5.5, 9.5]] },
+    { dx: 5.2, shells: [[-10.5, 8.5, 6.8, 13], [-5, 7.6, 6, 10.5], [0, 6.6, 5, 8]] },
+  ] as const;
+  for (const hall of halls) {
+    for (const [dz, w, d, h] of hall.shells) {
+      b.add(shellGeometry(w, d, h, 9), 'whitewash', [hall.dx, top, dz], [0, 0, 0], 1, tiles);
+      b.add(glassWall(w * 0.92, h * 0.9, d), shade('glass', 0.75, 'timber', 0.2), [hall.dx, top, dz], [0, 0, 0], 1, { doubleSide: true, jitter: 0.08 });
+    }
+    // Smaller shell facing backwards to close each hall.
+    b.add(shellGeometry(6.5, 4.5, 7, 9), 'whitewash', [hall.dx, top, 8.5], [0, Math.PI, 0], 1, tiles);
+  }
+  // Restaurant shells on the south-west corner.
+  b.add(shellGeometry(4.6, 3.5, 5.5), 'whitewash', [-7.5, top, 11.5], [0, 0.4, 0], 1, tiles);
+  b.add(shellGeometry(3.6, 2.8, 4), 'whitewash', [-7.8, top, 14], [0, Math.PI + 0.4, 0], 1, tiles);
+
+  const fh = (s * 170) / 31;
+  // True height would flatten the shells into pillows next to the (stretched) Bridge;
+  // keep them 0.8 of the plan scale so the sharp ridges read (≈ 1.2× real height).
+  const fv = Math.max((s * HEIGHTS.operaShell) / (top + 15.5), fh * 0.8);
+  return place(b.build('opera-house'), pos, ground(pos[0], pos[1]) - 0.3, SITES.opera.bearing, { x: fh, y: fv, z: fh });
+}
+
+// ---------------------------------------------------------------------------
+// Harbour Bridge
+// ---------------------------------------------------------------------------
+
+function strut(b: Batch, a: THREE.Vector3, c: THREE.Vector3, thick: number, token: Parameters<Batch['add']>[1]): void {
+  const len = a.distanceTo(c);
+  const g = new THREE.BoxGeometry(thick, thick, len);
+  const mid = a.clone().add(c).multiplyScalar(0.5);
+  const dir = c.clone().sub(a).normalize();
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir));
+  b.add(g, token, [mid.x, mid.y, mid.z]);
+}
+
+/**
+ * Through-arch with granite pylons, authored along −z (north) in design
+ * units: pylon pairs 90 apart, deck at 14, arch crown at 32. Scaled so the
+ * pylons sit 503 m apart and the deck clears the mast.
+ */
+function harbourBridge(pos: [number, number], s: number): THREE.Object3D {
+  const b = new Batch(400);
+  const zS = 40, zN = -40;
+  const span = zS - zN;
+  const deckY = 14;
+  const steel = shade('rock', 0.85, 'ink', 0.15);
+  const archY = (t: number, peak: number, foot: number): number => foot + (peak - foot) * (1 - (2 * t - 1) ** 2);
+  const SEGS = 20;
+  const P = (side: number, t: number, peak: number, foot: number): THREE.Vector3 => new THREE.Vector3(side, archY(t, peak, foot), zS - t * span);
+  for (const side of [-4.5, 4.5]) {
+    for (let i = 0; i < SEGS; i++) {
+      const t0 = i / SEGS, t1 = (i + 1) / SEGS;
+      strut(b, P(side, t0, 32, 5), P(side, t1, 32, 5), 1.3, steel); // upper chord
+      strut(b, P(side, t0, 27, 2.5), P(side, t1, 27, 2.5), 1.1, steel); // lower chord
+      // Truss diagonals between the chords: the "coathanger" texture.
+      strut(b, P(side, t0, 27, 2.5), P(side, t1, 32, 5), 0.45, steel);
+      strut(b, P(side, t1, 27, 2.5), P(side, t1, 32, 5), 0.45, steel);
+      // Hangers from the lower chord down to the deck.
+      const low = archY(t1, 27, 2.5);
+      if (low > deckY + 1 && i < SEGS - 1) strut(b, new THREE.Vector3(side, low, zS - t1 * span), new THREE.Vector3(side, deckY, zS - t1 * span), 0.3, steel);
+    }
+  }
+  for (let i = 2; i <= SEGS - 2; i += 2) strut(b, P(-4.5, i / SEGS, 32, 5), P(4.5, i / SEGS, 32, 5), 0.5, steel);
+  // Deck with a darker roadway, running on over the approach spans.
+  b.add(new THREE.BoxGeometry(11, 1.4, span + 60), steel, [0, deckY, 0]);
+  b.add(new THREE.BoxGeometry(9, 0.2, span + 60), 'ink', [0, deckY + 0.8, 0]);
+  // Approaches ramp down to the ground on both shores.
+  for (const dir of [1, -1]) {
+    const z0 = dir * (span / 2 + 30), len = 46, drop = deckY - 3;
+    const ramp = new THREE.BoxGeometry(11, 1.4, Math.hypot(len, drop));
+    ramp.rotateX(dir * Math.atan2(drop, len));
+    b.add(ramp, steel, [0, deckY - drop / 2, z0 + (dir * len) / 2]);
+  }
+  // Approach piers under the deck beyond the pylons.
+  for (const z of [zS + 16, zS + 26, zN - 16, zN - 26]) b.add(new THREE.BoxGeometry(8, deckY, 2), shade('sand', 0.9, 'rock', 0.35), [0, deckY / 2 - 0.5, z], [0, 0, 0], 1, { ao: 3 });
+  // Granite pylons: tapered towers with a cap.
+  const granite = shade('sand', 0.95, 'rock', 0.35);
+  for (const z of [zS + 5, zN - 5]) {
+    for (const side of [-5, 5]) {
+      const g = new THREE.CylinderGeometry(2.6 * Math.SQRT2, 3.2 * Math.SQRT2, 30, 4);
+      g.rotateY(Math.PI / 4);
+      b.add(g, granite, [side, 11, z], [0, 0, 0], [1, 1, 1.25], { ao: 4 });
+      b.add(new THREE.BoxGeometry(4.8, 1.4, 6.6), shade('sand', 0.95), [side, 26.5, z]);
+    }
+  }
+  // Flags on the crown.
+  addFlag(b, -1.5, 32.6, 0, 4, 'deepWater', 0.8);
+  addFlag(b, 1.5, 32.6, 0, 4, 'roofRed', 0.8);
+
+  const fh = (s * SITES.bridge.pylonSpanM) / (span + 10);
+  const fv = Math.max(fh, BRIDGE_DECK_CLEARANCE / deckY, (s * HEIGHTS.bridgeDeck) / deckY);
+  return place(b.build('harbour-bridge'), pos, 0, SITES.bridge.bearing, { x: fh, y: fv, z: fh });
+}
+
+// ---------------------------------------------------------------------------
+// Circular Quay, CBD and the harbour
+// ---------------------------------------------------------------------------
+
+/** Customs House: sandstone, colonnaded front on Circular Quay, clock and flag. Built in metres. */
+function customsHouse(pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
+  const b = new Batch(400);
+  const W = 46, D = 28, H = HEIGHTS.customs; // VERIFY: footprint
+  const stone = shade('sand', 0.95, 'timber', 0.15);
+  const band = shade('sand', 0.62, 'ink', 0.15);
+  // Body with window bands on the long (north/south) faces.
+  b.add(new THREE.BoxGeometry(W, H, D), stone, [0, H / 2, 0], [0, 0, 0], 1, {
+    ao: 4,
+    faceColor: (_x, y, z) => (Math.abs(z) > D / 2 - 0.1 && y > 5 && y < H - 3 && Math.floor((y - 5) / 4.5) % 2 === 0 ? band : null),
+  });
+  // Cornice and attic.
+  b.add(new THREE.BoxGeometry(W + 1.6, 1.4, D + 1.6), shade('sand', 1.02), [0, H + 0.2, 0]);
+  b.add(new THREE.BoxGeometry(W - 6, 3, D - 6), stone, [0, H + 2.2, 0]);
+  // Colonnade along the quay (north) front.
+  for (let i = 0; i < 10; i++) b.add(new THREE.CylinderGeometry(0.7, 0.8, 12, 6), shade('sand', 1.04), [-18 + i * 4, 6, -D / 2 - 1.6]);
+  b.add(new THREE.BoxGeometry(W - 4, 1.6, 4), stone, [0, 12.6, -D / 2 - 1.6]);
+  // Clock face over the entrance and a flag on the roof.
+  b.add(new THREE.CylinderGeometry(2, 2, 0.6, 12), 'whitewash', [0, H - 1, -D / 2 - 0.3], [Math.PI / 2, 0, 0]);
+  addFlag(b, 0, H + 3.7, 0, 8, 'deepWater', 2.2);
+  return place(b.build('customs-house'), pos, ground(pos[0], pos[1]) - 0.3, SITES.customs.bearing - 90, s);
+}
+
+/** Sydney Tower: slender shaft, cable-stay cage, golden turret and spire. Built in metres. */
+function sydneyTower(pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
+  const b = new Batch(400);
+  const H = HEIGHTS.sydneyTower, T = HEIGHTS.sydneyTowerTurret;
+  const shaft = shade('rock', 1.05, 'whitewash', 0.3);
+  // The tower stands on the Westfield podium (in the OSM buildings), so start a little above ground.
+  b.add(new THREE.CylinderGeometry(3.6, 4.6, T + 10, 10), shaft, [0, (T + 10) / 2, 0]);
+  // Cable stays: a hyperboloid cage around the shaft.
+  for (let i = 0; i < 14; i++) {
+    const a0 = (i / 14) * Math.PI * 2;
+    const a1 = a0 + 0.9;
+    strut(b, new THREE.Vector3(Math.cos(a0) * 15, 30, Math.sin(a0) * 15), new THREE.Vector3(Math.cos(a1) * 7, T - 2, Math.sin(a1) * 7), 0.9, shaft);
+  }
+  // Turret: stacked drums, the "golden basket".
+  const gold = shade('sand', 1.0, 'timber', 0.45);
+  const glass = shade('glass', 0.7, 'ink', 0.2);
+  b.add(new THREE.CylinderGeometry(19, 15, 7, 16), gold, [0, T + 3.5, 0]);
+  b.add(new THREE.CylinderGeometry(19.5, 19.5, 6, 16), glass, [0, T + 10, 0]);
+  b.add(new THREE.CylinderGeometry(19, 19.5, 4, 16), gold, [0, T + 15, 0]);
+  b.add(new THREE.CylinderGeometry(17.5, 19, 5, 16), glass, [0, T + 19.5, 0]);
+  b.add(new THREE.CylinderGeometry(12, 17.5, 5, 16), gold, [0, T + 24.5, 0]);
+  // Spire.
+  b.add(new THREE.CylinderGeometry(0.8, 2.2, H - T - 27, 6), shaft, [0, T + 27 + (H - T - 27) / 2, 0]);
+  return place(b.build('sydney-tower'), pos, ground(pos[0], pos[1]), 0, s);
+}
+
+/** Fort Denison: Martello tower and barracks on a sandstone island. Built in metres. */
+function fortDenison(pos: [number, number], s: number): THREE.Object3D {
+  const b = new Batch(400);
+  const stone = shade('sand', 0.88, 'timber', 0.2);
+  // Sea wall around the island (the islet itself may be under a few cells of terrain).
+  b.add(new THREE.BoxGeometry(27, 10, 80), shade('sand', 0.8, 'rock', 0.3), [0, 0, 0], [0, 0, 0], 1, { ao: 6 });
+  // Martello tower at the north-east end, barracks along the island.
+  b.add(new THREE.CylinderGeometry(9.5, 11, 14, 14), stone, [0, 12, -24], [0, 0, 0], 1, { ao: 4 });
+  b.add(new THREE.CylinderGeometry(10, 10, 1.4, 14), shade('sand', 0.98), [0, 19.5, -24]);
+  b.add(new THREE.BoxGeometry(14, 7, 34), stone, [0, 8.5, 6], [0, 0, 0], 1, { ao: 3 });
+  b.add(new THREE.BoxGeometry(15, 1, 35), shade('rock', 0.75), [0, 12.5, 6]);
+  addFlag(b, 0, 20, -24, 9, 'deepWater', 2.4);
+  // Seaward rocks.
+  const rng = seededRandom(1857);
+  for (let i = 0; i < 8; i++) addRock(b, (rng() - 0.5) * 30, -3, (rng() - 0.5) * 84, 3 + rng() * 3, rng, 'rock');
+  return place(b.build('fort-denison'), pos, 0, SITES.denison.bearing, s); // VERIFY: Martello tower at the north-east end
+}
+
+/**
+ * A fairground gateway in the spirit of Luna Park: twin striped art-deco
+ * towers and a sunburst arch. Deliberately generic: no face, no lettering.
+ */
+function lunaParkGate(pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
+  const b = new Batch(400);
+  const stripes = ['whitewash', 'roofRed', 'sand', 'glass'] as const;
+  for (const side of [-1, 1]) {
+    const x = side * 14;
+    for (let i = 0; i < 6; i++) {
+      const w = 6 - i * 0.5;
+      b.add(new THREE.BoxGeometry(w, 5, w), stripes[i % stripes.length]!, [x, 2.5 + i * 5, 0], [0, 0, 0], 1, { ao: i === 0 ? 3 : 0 });
+    }
+    b.add(new THREE.ConeGeometry(2.2, 6, 4), 'roofRed', [x, 33, 0], [0, Math.PI / 4, 0]);
+  }
+  // Sunburst arch between the towers.
+  const rays = 11;
+  for (let i = 0; i < rays; i++) {
+    const a = Math.PI * (i / (rays - 1));
+    const g = new THREE.BoxGeometry(1.6, 13, 1.2);
+    g.translate(0, 6.5, 0);
+    b.add(g, i % 2 === 0 ? 'roofRed' : 'sand', [0, 9, 0.2], [0, 0, a - Math.PI / 2]);
+  }
+  b.add(new THREE.TorusGeometry(11, 1.1, 6, 18, Math.PI), 'whitewash', [0, 9, 0]);
+  b.add(new THREE.BoxGeometry(22, 9, 2), shade('whitewash', 0.95), [0, 4.5, 1.2]);
+  return place(b.build('luna-gate'), pos, ground(pos[0], pos[1]) - 0.2, SITES.lunaPark.bearing, s);
+}
+
+/**
+ * Hornby Lighthouse on South Head. The Heads lie in the compressed outer
+ * zone of the lens, so it keeps a fixed, readable game size there.
+ */
+function hornbyLight(pos: [number, number], data: IslandData): THREE.Object3D {
+  const b = new Batch(400);
+  for (let i = 0; i < 5; i++) {
+    const r0 = 1.9 - i * 0.18, r1 = 1.9 - (i + 1) * 0.18;
+    b.add(new THREE.CylinderGeometry(r1, r0, 2.4, 10), i % 2 === 0 ? 'whitewash' : 'roofRed', [0, 1.2 + i * 2.4, 0], [0, 0, 0], 1, { ao: i === 0 ? 2 : 0 });
+  }
+  b.add(new THREE.CylinderGeometry(1.15, 1.15, 1.5, 10), 'glass', [0, 12.75, 0]);
+  b.add(new THREE.ConeGeometry(1.5, 1.6, 10), 'roofRed', [0, 14.3, 0]);
+  b.add(new THREE.CylinderGeometry(2.6, 2.8, 1.4, 10), shade('sand', 0.9), [0, -0.2, 0]);
+  return place(b.build('hornby-light'), pos, Math.max(0.5, data.height(pos[0], pos[1])) - 0.4, 0, 0.6);
+}
+
+// ---------------------------------------------------------------------------
+// Shell geometry (shared by the Opera House)
 // ---------------------------------------------------------------------------
 
 /** Centre of the sphere through four points (circumsphere). */
@@ -151,174 +427,3 @@ function glassWall(width: number, h: number, depth: number): THREE.BufferGeometr
   return g;
 }
 
-function buildOperaHouse(b: Batch): void {
-  const { x, z } = OPERA;
-  const base = groundAt(x, z);
-  const podiumH = 3.2;
-  const podiumTone = shade('sand', 1.0, 'timber', 0.1);
-  b.add(new THREE.BoxGeometry(21, podiumH, 31), podiumTone, [x, base + podiumH / 2 - 0.4, z], [0, 0, 0], 1, { ao: 2 });
-  // Monumental steps on the city (south) side.
-  for (let i = 0; i < 4; i++) {
-    b.add(new THREE.BoxGeometry(17, 0.8, 2.2), podiumTone, [x, base + 0.4 + i * 0.7, z + 17.5 - i * 1.6]);
-  }
-  const top = base + podiumH - 0.4;
-  const tile = shade('whitewash', 1);
-  const tileAlt = shade('whitewash', 0.92, 'sand', 0.25);
-  const tiles = { faceColor: (_x: number, _y: number, _z: number, f: number) => ((f >> 1) % 3 === 0 ? tileAlt : tile), jitter: 0.015, doubleSide: true } as const;
-
-  // Two halls side by side; shells step down toward the back (south).
-  const halls = [
-    { dx: -5.2, shells: [[-12.5, 9.5, 7.5, 15.5], [-6.5, 8.5, 6.5, 12.5], [-1.5, 7.2, 5.5, 9.5]] },
-    { dx: 5.2, shells: [[-10.5, 8.5, 6.8, 13], [-5, 7.6, 6, 10.5], [0, 6.6, 5, 8]] },
-  ] as const;
-  for (const hall of halls) {
-    for (const [dz, w, d, h] of hall.shells) {
-      b.add(shellGeometry(w, d, h), 'whitewash', [x + hall.dx, top, z + dz], [0, 0, 0], 1, tiles);
-      b.add(glassWall(w * 0.92, h * 0.9, d), shade('glass', 0.75, 'timber', 0.2), [x + hall.dx, top, z + dz], [0, 0, 0], 1, { doubleSide: true, jitter: 0.08 });
-    }
-    // Smaller shell facing backwards to close each hall.
-    b.add(shellGeometry(6.5, 4.5, 7), 'whitewash', [x + hall.dx, top, z + 8.5], [0, Math.PI, 0], 1, tiles);
-  }
-  // Restaurant shells on the south-west corner.
-  b.add(shellGeometry(4.6, 3.5, 5.5), 'whitewash', [x - 7.5, top, z + 11.5], [0, 0.4, 0], 1, tiles);
-  b.add(shellGeometry(3.6, 2.8, 4), 'whitewash', [x - 7.8, top, z + 14], [0, Math.PI + 0.4, 0], 1, tiles);
-}
-
-// ---------------------------------------------------------------------------
-// Harbour Bridge
-// ---------------------------------------------------------------------------
-
-function strut(b: Batch, a: THREE.Vector3, c: THREE.Vector3, thick: number, token: Parameters<Batch['add']>[1]): void {
-  const len = a.distanceTo(c);
-  const g = new THREE.BoxGeometry(thick, thick, len);
-  const mid = a.clone().add(c).multiplyScalar(0.5);
-  const dir = c.clone().sub(a).normalize();
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir));
-  b.add(g, token, [mid.x, mid.y, mid.z]);
-}
-
-function buildBridge(b: Batch): void {
-  const zS = 30, zN = -50;
-  const span = zS - zN;
-  const deckY = 14;
-  const steel = shade('rock', 0.85, 'ink', 0.15);
-  const archY = (t: number, peak: number, foot: number): number => foot + (peak - foot) * (1 - (2 * t - 1) ** 2);
-  const SEGS = 18;
-  const P = (side: number, t: number, peak: number, foot: number): THREE.Vector3 => new THREE.Vector3(BRIDGE_X + side, archY(t, peak, foot), zS - t * span);
-
-  for (const side of [-4.5, 4.5]) {
-    for (let i = 0; i < SEGS; i++) {
-      const t0 = i / SEGS, t1 = (i + 1) / SEGS;
-      strut(b, P(side, t0, 32, 5), P(side, t1, 32, 5), 1.3, steel); // upper chord
-      strut(b, P(side, t0, 27, 2.5), P(side, t1, 27, 2.5), 1.1, steel); // lower chord
-      // Truss diagonals between the chords: the "coathanger" texture.
-      strut(b, P(side, t0, 27, 2.5), P(side, t1, 32, 5), 0.45, steel);
-      strut(b, P(side, t1, 27, 2.5), P(side, t1, 32, 5), 0.45, steel);
-      // Hangers from the lower chord down to the deck.
-      const low = archY(t1, 27, 2.5);
-      if (low > deckY + 1 && i < SEGS - 1) strut(b, new THREE.Vector3(BRIDGE_X + side, low, zS - t1 * span), new THREE.Vector3(BRIDGE_X + side, deckY, zS - t1 * span), 0.3, steel);
-    }
-  }
-  for (let i = 2; i <= SEGS - 2; i += 2) {
-    const t = i / SEGS;
-    strut(b, P(-4.5, t, 32, 5), P(4.5, t, 32, 5), 0.5, steel);
-  }
-  // Deck with a darker roadway.
-  b.add(new THREE.BoxGeometry(11, 1.4, span + 46), steel, [BRIDGE_X, deckY, (zS + zN) / 2]);
-  b.add(new THREE.BoxGeometry(9, 0.2, span + 46), 'ink', [BRIDGE_X, deckY + 0.8, (zS + zN) / 2]);
-  // Granite pylons: tapered towers with a cap and a slot through the middle.
-  const granite = shade('sand', 0.95, 'rock', 0.35);
-  for (const z of [zS + 5, zN - 5]) {
-    for (const side of [-5, 5]) {
-      const g = new THREE.CylinderGeometry(2.6 * Math.SQRT2, 3.2 * Math.SQRT2, 26, 4);
-      g.rotateY(Math.PI / 4);
-      b.add(g, granite, [BRIDGE_X + side, 13 + groundAt(BRIDGE_X, z) - 3, z], [0, 0, 0], [1, 1, 1.25], { ao: 4 });
-      b.add(new THREE.BoxGeometry(4.8, 1.4, 6.6), shade('sand', 0.95), [BRIDGE_X + side, 26 + groundAt(BRIDGE_X, z) - 3, z]);
-    }
-  }
-  // Flags on the crown.
-  addFlag(b, BRIDGE_X - 1.5, 32.6, zS - span / 2, 4, 'deepWater', 0.8);
-  addFlag(b, BRIDGE_X + 1.5, 32.6, zS - span / 2, 4, 'roofRed', 0.8);
-}
-
-// ---------------------------------------------------------------------------
-// City, suburbs, Heads
-// ---------------------------------------------------------------------------
-
-function buildCity(b: Batch, rng: () => number): void {
-  const walls = ['whitewash', 'sand', 'rock', 'whitewash', 'glass'] as const;
-  const placed: Array<[number, number, number]> = [];
-  for (let i = 0; i < 120 && placed.length < 70; i++) {
-    const x = -260 + rng() * 220;
-    const z = 66 + rng() * 170;
-    if (!insidePolygon(x, z, SOUTH_SHORE)) continue;
-    const w = 7 + rng() * 6;
-    if (placed.some(([px, pz, pw]) => Math.abs(px - x) < (pw + w) / 2 + 1.5 && Math.abs(pz - z) < (pw + w) / 2 + 1.5)) continue;
-    const cbd = Math.max(0, 1 - Math.hypot(x + 110, z - 105) / 85);
-    const h = 9 + rng() * 9 + cbd * cbd * (28 + rng() * 38);
-    addTower(b, x, groundAt(x, z) - 0.3, z, w, 7 + rng() * 6, h, walls[Math.floor(rng() * walls.length)]!, rng);
-    placed.push([x, z, w]);
-  }
-  // Sydney Tower: slender shaft, golden turret, spire. The skyline's anchor.
-  const tx = -112, tz = 118, g0 = groundAt(tx, tz);
-  b.add(new THREE.CylinderGeometry(1.1, 1.5, 52, 8), 'whitewash', [tx, g0 + 26, tz], [0, 0, 0], 1, { ao: 4 });
-  const gold = shade('sand', 1.05, 'sun', 0.4);
-  b.add(new THREE.CylinderGeometry(4.2, 3.6, 5, 12), gold, [tx, g0 + 54, tz]);
-  b.add(new THREE.CylinderGeometry(3.8, 4.2, 1.2, 12), 'glass', [tx, g0 + 57, tz]);
-  b.add(new THREE.CylinderGeometry(0.25, 0.4, 12, 5), 'whitewash', [tx, g0 + 63.5, tz]);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    strut(b, new THREE.Vector3(tx + Math.cos(a) * 3.8, g0 + 4, tz + Math.sin(a) * 3.8), new THREE.Vector3(tx + Math.cos(a) * 1.4, g0 + 51, tz + Math.sin(a) * 1.4), 0.15, 'rock');
-  }
-  // Royal Botanic Garden around Farm Cove.
-  for (let i = 0; i < 46; i++) {
-    const x = -24 + rng() * 70;
-    const z = 44 + rng() * 60;
-    if (insidePolygon(x, z, SOUTH_SHORE) && height(x, z) > 1.2) addTree(b, x, groundAt(x, z), z, rng, 1.15);
-  }
-  // Eastern suburbs: cottages and trees toward the Heads.
-  for (let i = 0; i < 90; i++) {
-    const x = 40 + rng() * 130;
-    const z = 42 + rng() * 170;
-    if (!insidePolygon(x, z, SOUTH_SHORE) || height(x, z) < 1.5) continue;
-    if (rng() > 0.45) addHouse(b, x, groundAt(x, z), z, rng() * Math.PI, rng, rng() > 0.7 ? 'sand' : 'whitewash');
-    else addTree(b, x, groundAt(x, z), z, rng);
-  }
-}
-
-function buildNorthShore(b: Batch, rng: () => number): void {
-  for (let i = 0; i < 220; i++) {
-    const x = -300 + rng() * 460;
-    const z = -62 - rng() * 230;
-    if (!insidePolygon(x, z, NORTH_SHORE) || height(x, z) < 1.8) continue;
-    if (rng() > 0.55) addHouse(b, x, groundAt(x, z), z, rng() * Math.PI, rng, rng() > 0.6 ? 'sand' : 'whitewash');
-    else addTree(b, x, groundAt(x, z), z, rng, 1 + rng() * 0.5);
-  }
-  for (let i = 0; i < 9; i++) {
-    const x = -125 + rng() * 45, z = -78 - rng() * 35;
-    addTower(b, x, groundAt(x, z) - 0.3, z, 8, 8, 16 + rng() * 22, rng() > 0.5 ? 'glass' : 'whitewash', rng);
-  }
-}
-
-/** Sandstone headlands: rocks at the cliff foot, bush on top, the lighthouse. */
-function buildHeads(b: Batch, rng: () => number): void {
-  for (let i = 0; i < 26; i++) {
-    const x = 120 + rng() * 70;
-    const z = (rng() > 0.5 ? 1 : -1) * (20 + rng() * 200);
-    const h = height(x, z);
-    if (h > -1.5 && h < 2.5) addRock(b, x, Math.max(h, -0.4), z, 1.2 + rng() * 2.4, rng, rng() > 0.5 ? 'rock' : 'sand');
-  }
-  for (let i = 0; i < 60; i++) {
-    const x = 110 + rng() * 80;
-    const z = (rng() > 0.5 ? 1 : -1) * (30 + rng() * 220);
-    if (height(x, z) > 5) addTree(b, x, groundAt(x, z), z, rng, 0.7 + rng() * 0.3);
-  }
-  // Red-and-white striped lighthouse on South Head.
-  const lx = 166, lz = 28, g = groundAt(lx, lz);
-  for (let i = 0; i < 5; i++) {
-    const r0 = 1.9 - i * 0.18, r1 = 1.9 - (i + 1) * 0.18;
-    b.add(new THREE.CylinderGeometry(r1, r0, 2.4, 10), i % 2 === 0 ? 'whitewash' : 'roofRed', [lx, g + 1.2 + i * 2.4, lz], [0, 0, 0], 1, { ao: i === 0 ? 2 : 0 });
-  }
-  b.add(new THREE.CylinderGeometry(1.15, 1.15, 1.5, 10), 'glass', [lx, g + 12.75, lz]);
-  b.add(new THREE.ConeGeometry(1.5, 1.6, 10), 'roofRed', [lx, g + 14.3, lz]);
-}
