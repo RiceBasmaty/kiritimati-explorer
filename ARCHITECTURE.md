@@ -43,7 +43,10 @@ src/
     Birds.ts           Seabirds circling islands or the boat
     Wind.ts            Deterministic trade-wind field
     colliders.ts       Circle and polygon colliders (2D x/z)
-    IslandLoader.ts    Streams island modules in/out by distance
+    IslandLoader.ts    Streams island modules in/out by distance (from each island's chart radius)
+    worldData.ts       Reader for baked island files (PPW1) and the chart index
+    projection.ts      Per-island lens projection (mirror of tools/geo/projection.py)
+    chartGeo.ts        Approximate world ↔ lon/lat for the chart (affine + residuals)
     geo.ts             0–360 longitude maths, great-circle distance, heading convention
   boat/
     BoatPhysics.ts     Pure arcade sailing model (tested)
@@ -54,8 +57,11 @@ src/
     ChaseCamera.ts     Chase camera: lag, roll share, speed zoom, scripted override
   islands/
     types.ts           IslandInstance / IslandBuilder contract
-    au.ts              Sydney Harbour (module file name = place id)
-    placeholder.ts     Sand cay + buoy for places without a module yet
+    real.ts            Island from baked data: terrain, classes, vegetation, colliders, dock
+    vegetation.ts      Instanced plants per land class and flora
+    buildings.ts       OSM footprints → facades, roofs, massing (chunked)
+    au.ts              Sydney: hero landmarks at real positions (module file name = place id)
+    placeholder.ts     Sand cay + buoy for places without data yet
   style/               Art direction (the only place colours and looks are defined)
     palette.ts         16 named colour tokens; nothing else may introduce a colour
     timeOfDay.ts       Lighting presets (golden hour) driving sun, sky, fog, tint
@@ -64,6 +70,7 @@ src/
   render/
     Lighting.ts        Sun with camera-following shadow box + hemisphere fill
     PostFX.ts          pmndrs/postprocessing: bloom, ACES, LUT, vignette
+    DetailCuller.ts    Distance culling of vegetation/city chunks, scaled by quality
   kit/
     batch.ts           Paint + merge static parts into spatial chunks
     terrain.ts         Heightfield terrain (chunked) and radial island profiles
@@ -71,12 +78,15 @@ src/
     props.ts           Palms, trees, rocks, houses, towers, flags, buoys
   dev/
     photoMode.ts       ?shot=<preset> camera presets for screenshots
-  ui/                  HUD, title screen, debug panel (plain DOM + CSS)
+  ui/                  HUD, title screen, debug panel, chart (M) + minimap, credits (plain DOM + CSS)
   data/
     places.json        Content
     places.ts          Types, validation, VERIFY handling
   player/, save/       Reserved for Phase 2
   styles/main.css      Design tokens + UI components
+public/world/          Baked island data (<id>.bin) and chart.json, built by tools/geo
+tools/geo/             Offline Python pipeline (Overture/OSM + Copernicus DEM → public/world)
+scripts/               shots.mjs (photo presets), geocheck.mjs (outline overlay check)
 ```
 
 ## Frame lifecycle
@@ -153,7 +163,43 @@ code-splits each into its own chunk, downloaded only when the boat comes within
 group (terrain on layer 1 so it feeds the seabed map), world-space colliders, sheltered regions, an optional spawn
 point and an optional `update`. Async loads are token-guarded, so an island
 unloaded mid-load is discarded cleanly. Static geometry is merged per material
-via `kit/batch.ts` into spatial chunks (Sydney is about 50 draw calls including terrain chunks).
+via `kit/batch.ts` into spatial chunks; baked islands use `islands/real.ts`
+(see below). Islands may also return one-shot `triggers` (Sydney's tutorial
+goal at the Heads), which `Game` turns into a toast and a `trigger:entered`
+event.
+
+### Real geography (`tools/geo/`, `world/worldData.ts`, `islands/real.ts`)
+
+Offline, `tools/geo/build.py` clips OSM/Overture layers and the Copernicus
+DEM to each place's bbox, projects to local metres and through a radial lens
+(uniform `islandScale` out to the walkable zone's far corner, then an
+exponential, C¹-continuous squeeze to `maxRadius`, optionally per bearing),
+then rasterises a coarse grid (whole island) and a fine grid (walkable zone)
+of int16 heights and uint8 land classes, plus coast/reef rings, building
+footprints and tree points, into one PPW1 file per place (≈ 50–900 KB). It
+also writes `chart.json` (simplified world-space coastlines, loaded at boot
+for the chart and for streaming radii) and validates that no two islands
+overlap at their approved positions.
+
+At runtime `IslandData` reads the file without copying (typed-array views),
+`real.ts` builds a coarse terrain mesh plus a fine mesh snapped to it
+(midpoints stitched, no cracks), colours by class, scatters instanced
+vegetation by flora (temperate, tropical, atoll, Norfolk), adds coastline
+polygon colliders and a dock marker. Place modules add hero content through
+`decorate`: Sydney places its landmarks with `projection.toGame(lon, lat)`,
+so they sit exactly on the baked coast. `projection.test.ts` checks the TS
+lens against fixtures computed by the Python one.
+
+### Navigation chart (`ui/Chart.ts`)
+
+A 2D canvas drawn from `chart.json`: paper, shallow-water tint bands (wide
+strokes under the land fill), ink coastline, dashed reef, graticule, compass
+rose, route, wake trail (recorded by `Game`), boat, wind and waypoint. The
+world layout has no single projection, so `ChartGeo` fits lon from x and lat
+from z by least squares and spreads the per-place residuals (Shepard 1/d²):
+exact at every place, smooth between. Waypoint distances use great-circle
+distance through that mapping. The chart does not pause the game; the
+minimap reuses the renderer at ~8 Hz.
 
 ### Adaptive quality (`core/Quality.ts`)
 

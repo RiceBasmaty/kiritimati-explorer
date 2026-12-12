@@ -11,7 +11,9 @@ Every asset in the game is listed here with its source and licence.
 | [postprocessing](https://github.com/pmndrs/postprocessing) 6.39 | Bloom, tone mapping, LUT, vignette | Zlib |
 
 Dev-only tooling (not shipped): Vite (MIT), TypeScript (Apache-2.0), Vitest (MIT),
-Playwright (Apache-2.0, screenshot script only).
+Playwright (Apache-2.0, screenshot script only). Geodata pipeline (Python,
+`tools/geo/`): shapely (BSD), NumPy (BSD), SciPy (BSD), rasterio (BSD), pyproj
+(MIT), pyarrow (Apache-2.0).
 
 ## 3D models
 
@@ -21,9 +23,10 @@ All models are generated procedurally in code (`src/boat/`, `src/kit/`,
 | Asset                         | Source                  | Licence             |
 | ----------------------------- | ----------------------- | ------------------- |
 | Sailing boat                  | `src/boat/BoatModel.ts` | Project code (own)  |
-| Opera House, Harbour Bridge   | `src/islands/au.ts`     | Project code (own); stylised interpretations, not replicas |
+| Opera House, Harbour Bridge, Sydney Tower, Customs House, Fort Denison, fairground gateway, Hornby Light | `src/islands/au.ts` | Project code (own); stylised interpretations, not replicas. The fairground gateway is generic (no face, no lettering). |
+| City buildings (Sydney)       | `src/islands/buildings.ts` from OSM footprints | Geometry: project code; footprints and heights © OpenStreetMap contributors (ODbL) |
 | Trees, palms, rocks, houses, towers, flags, buoys | `src/kit/props.ts` | Project code (own) |
-| Terrain and reefs             | `src/kit/terrain.ts`, island modules | Project code (own), procedural heightfields |
+| Terrain, coastlines, reefs, land cover | `public/world/*.bin` built by `tools/geo/` | © OpenStreetMap contributors (ODbL) via Overture Maps; ESA WorldCover (CC BY 4.0); Copernicus DEM (see [ATTRIBUTION.md](ATTRIBUTION.md)) |
 | Seabirds                      | `src/world/Birds.ts`    | Project code (own)  |
 
 No third-party model packs (Kenney, Quaternius, etc.) are used: every mesh is

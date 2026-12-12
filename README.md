@@ -7,7 +7,7 @@ place on Earth to see the new year, collecting passport stamps along the way.
 Built with Vite, strict TypeScript and Three.js. No UI framework, no backend:
 the build is static and deploys to Cloudflare Pages.
 
-> **Status: Phase 1.5** (art direction and visual foundation).
+> **Status: Phase 1.7** (real-world geography, real Sydney, navigation chart).
 > See [Roadmap](#roadmap).
 
 ## Quick start
@@ -27,9 +27,11 @@ npm run dev          # http://localhost:5173
 | `npm test`          | Unit tests (physics, wind, geo, content, core)    |
 | `npm run typecheck` | `tsc --noEmit` in strict mode                     |
 | `npm run check`     | Type-check and tests together (use before commit) |
-| `npm run shots`     | Render the 5 photo-mode presets to `shots/*.png`  |
+| `npm run shots`     | Render every photo-mode preset (incl. a top-down of each island) to `shots/*.png` |
+| `npm run geocheck`  | Top-down render of each island with the real OSM coastline overlaid in red → `shots/geocheck/` |
+| `npm run geo:build` | Rebuild the island data from OpenStreetMap/Overture + Copernicus DEM (Python; see [tools/geo](tools/geo/README.md)) |
 
-## Controls (Phase 1)
+## Controls
 
 | Input             | Action                  |
 | ----------------- | ----------------------- |
@@ -38,6 +40,7 @@ npm run dev          # http://localhost:5173
 | `A` `D` / `←` `→` | Steer                   |
 | Mouse drag        | Look around (recentres); invert in title screen or debug panel |
 | Wheel or `+` `-`  | Zoom                    |
+| `M`               | Navigation chart (click: waypoint · right-click / long-press: clear · wheel, drag, pinch: zoom and pan · `Esc` closes) |
 | `` ` ``           | Toggle debug panel      |
 
 Keys are bound by physical position (`KeyboardEvent.code`), so AZERTY and
@@ -65,10 +68,25 @@ teal arrow, and the next destination with a coral notch.
 - Facts flagged `// VERIFY` in `places.json` are listed in the console at startup.
 - `?quality=low|medium|high` locks a quality level.
 - `?shot=<preset>` opens photo mode (presets: `sydney-harbour-wide`,
-  `boat-chase`, `coast-top-down`, `ocean-horizon`, `island-approach`).
+  `circular-quay-wide`, `opera-bridge-water`, `heads-exit`, `nav-chart`,
+  `boat-chase`, `coast-top-down`, `ocean-horizon`, `island-approach`, and
+  `topdown-<placeId>` for any place).
   `npm run shots` renders all of them headlessly with Playwright and writes
   frame time and draw calls to `shots/report.json`. Options:
   `npm run shots -- --only=boat-chase --quality=low`.
+
+## Real geography
+
+Islands are built from open data by an offline pipeline
+([`tools/geo/`](tools/geo/README.md)): OpenStreetMap coastlines, reefs, land
+use, parks, trees and buildings (via Overture Maps) and the Copernicus DEM.
+The results are committed as compact binary files in `public/world/` and
+lazy-loaded per island; the game never calls a map API. Each island keeps its
+real shape at its own scale (`islandScale` in `places.json`): atolls are
+scaled up, big islands down, with full detail inside a `walkableZone` and a
+compressed outer ring so large coastlines fit between neighbours. Distances
+*between* islands are the game's own (approved `gamePos`). Attribution and
+licence notes: [ATTRIBUTION.md](ATTRIBUTION.md).
 
 ## Art direction
 
@@ -81,10 +99,11 @@ To restyle the game, change those two files.
 
 All places live in [`src/data/places.json`](src/data/places.json); it is
 validated at load time and by the test suite. To add a place, add an entry.
-That's it: until it has its own scene, it appears as a placeholder sand cay
-with a buoy in its stamp colour. For a custom scene, add
-`src/islands/<id>.ts` exporting `build` (see `src/islands/au.ts`); it is
-discovered and lazy-loaded automatically.
+That's it: until it has data, it appears as a placeholder sand cay with a
+buoy in its stamp colour. Give it `islandScale`, `walkableZone` and a `geo`
+block and run `npm run geo:build -- <id>` to build it from real data. For hero
+content on top (landmarks), add `src/islands/<id>.ts` exporting `build` (see
+`src/islands/au.ts`); it is discovered and lazy-loaded automatically.
 
 Facts you are unsure of: prefix the string with `// VERIFY `. The prefix is
 stripped in game and listed in the dev console.
@@ -94,7 +113,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how everything fits together.
 ## Roadmap
 
 1. Scaffold, ocean, boat, wind, Sydney placeholder (done)
-1.5. **Art direction and visual foundation** (done, in review)
+1.5. Art direction and visual foundation (done)
+1.7. **Real-world geography, real Sydney, navigation chart** (in review)
 2. Docking, on-foot controller, state machine wiring, save system, passport UI
 3. Fiji as a full hero island using the building kit
 4. Remaining harbour scenes, fact cards, minimap, fast travel, flags
@@ -102,4 +122,6 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how everything fits together.
 
 ## Credits
 
-See [CREDITS.md](CREDITS.md). All 3D content is procedural.
+See [CREDITS.md](CREDITS.md) and [ATTRIBUTION.md](ATTRIBUTION.md). All 3D
+content is procedural; geography © OpenStreetMap contributors (ODbL) and
+Copernicus DEM.
