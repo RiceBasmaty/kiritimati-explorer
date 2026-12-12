@@ -1,84 +1,91 @@
 /**
- * Procedural low-poly sailing boat. Purely visual: it reads boat state and
- * wind, never writes physics. Local frame: bow toward -z, starboard +x,
- * waterline at y = 0.
+ * Procedural low-poly sailing boat (built vertex by vertex, painted from the
+ * palette). Purely visual: reads boat state and wind, never writes physics.
+ * Local frame: bow toward -z, starboard +x, waterline at y = 0.
  */
 import * as THREE from 'three';
 import { clamp, damp, DEG } from '../core/math';
-import { flatMaterial } from '../kit/materials';
+import { clothMaterial, paint, paintedMesh, stylisedDoubleMaterial } from '../style/materials';
+import { shade } from '../style/palette';
+
+/** Visual scale so the boat reads against the landmarks (physics radius matches in config). */
+export const BOAT_VISUAL_SCALE = 1.35;
 
 /** Hull stations from bow to stern: [z, half-beam, draft, sheer height]. */
 const STATIONS: ReadonlyArray<readonly [number, number, number, number]> = [
-  [-3.7, 0.0, 0.35, 1.2],
-  [-2.7, 0.72, 0.62, 0.98],
-  [-1.2, 1.12, 0.76, 0.86],
-  [0.6, 1.2, 0.74, 0.82],
-  [2.2, 1.08, 0.62, 0.86],
-  [3.4, 0.84, 0.42, 0.94],
+  [-3.8, 0.0, 0.3, 1.3],
+  [-3.2, 0.42, 0.5, 1.12],
+  [-2.3, 0.84, 0.66, 0.98],
+  [-1.0, 1.13, 0.76, 0.88],
+  [0.6, 1.2, 0.75, 0.84],
+  [2.1, 1.1, 0.64, 0.87],
+  [3.4, 0.86, 0.44, 0.96],
 ];
+/** Planking: fractions from the gunwale (0) down to the keel (1) for each strake edge. */
+const STRAKES = [0, 0.06, 0.2, 0.34, 0.48, 0.62, 0.76, 0.88, 1];
 const DECK_DROP = 0.14;
-/** Height of the painted top strake below the gunwale. */
-const STRAKE = 0.16;
 const MAST_Z = -0.9;
-const MAST_HEIGHT = 7.6;
-const BOOM_HEIGHT = 1.45;
-const BOOM_LENGTH = 3.9;
-const SAIL_ROWS = 6;
-const SAIL_COLS = 4;
+const MAST_HEIGHT = 7.8;
+const BOOM_HEIGHT = 1.5;
+const BOOM_LENGTH = 4.1;
+const SAIL_ROWS = 8;
+const SAIL_COLS = 5;
 
-/** Cross-section outline (x, y) for a station: gunwale → strake → bilge → keel → bilge → strake → gunwale. */
-function section(w: number, d: number, sheer: number): Array<[number, number]> {
-  return [
-    [-w, sheer],
-    [-w * 0.995, sheer - STRAKE],
-    [-w * 0.96, sheer * 0.2],
-    [-w * 0.62, -d * 0.7],
-    [0, -d],
-    [w * 0.62, -d * 0.7],
-    [w * 0.96, sheer * 0.2],
-    [w * 0.995, sheer - STRAKE],
-    [w, sheer],
-  ];
+/** Point on a station's cross-section at fraction t (0 gunwale → 1 keel), side ±1. */
+function sectionPoint(w: number, d: number, sheer: number, t: number, side: number): [number, number] {
+  // Rounded bilge: a superellipse from the gunwale down to the keel.
+  const a = t * Math.PI * 0.5;
+  const x = Math.cos(a) ** 0.55 * w * side;
+  const y = sheer - (sheer + d) * Math.sin(a) ** 1.2;
+  return [x, y];
 }
 
-/** Indices of section bands painted in the accent colour (the top strake). */
-const STRAKE_BANDS = new Set([0, 7]);
-
-/** Hull geometry with two material groups: 0 = planking, 1 = painted strake. */
 function buildHull(): THREE.BufferGeometry {
-  const hull: number[] = [];
-  const strake: number[] = [];
-  let pos = hull;
-  const tri = (a: number[], b: number[], c: number[]): void => {
-    pos.push(...a, ...b, ...c);
-  };
+  const pos: number[] = [];
+  const faceStrake: number[] = [];
   for (let s = 0; s < STATIONS.length - 1; s++) {
     const [z0, w0, d0, h0] = STATIONS[s]!;
     const [z1, w1, d1, h1] = STATIONS[s + 1]!;
-    const a = section(w0, d0, h0);
-    const b = section(w1, d1, h1);
-    for (let i = 0; i < a.length - 1; i++) {
-      pos = STRAKE_BANDS.has(i) ? strake : hull;
-      const p00 = [a[i]![0], a[i]![1], z0];
-      const p01 = [a[i + 1]![0], a[i + 1]![1], z0];
-      const p10 = [b[i]![0], b[i]![1], z1];
-      const p11 = [b[i + 1]![0], b[i + 1]![1], z1];
-      tri(p00, p10, p01);
-      tri(p01, p10, p11);
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < STRAKES.length - 1; k++) {
+        const [ax, ay] = sectionPoint(w0, d0, h0, STRAKES[k]!, side);
+        const [bx, by] = sectionPoint(w0, d0, h0, STRAKES[k + 1]!, side);
+        const [cx, cy] = sectionPoint(w1, d1, h1, STRAKES[k]!, side);
+        const [dx, dy] = sectionPoint(w1, d1, h1, STRAKES[k + 1]!, side);
+        const quad = side > 0 ? [ax, ay, z0, bx, by, z0, cx, cy, z1, cx, cy, z1, bx, by, z0, dx, dy, z1] : [ax, ay, z0, cx, cy, z1, bx, by, z0, bx, by, z0, cx, cy, z1, dx, dy, z1];
+        pos.push(...quad);
+        faceStrake.push(k, k);
+      }
     }
   }
   // Transom.
   const [zt, wt, dt, ht] = STATIONS[STATIONS.length - 1]!;
-  const t = section(wt, dt, ht);
-  pos = hull;
-  for (let i = 1; i < t.length - 1; i++) tri([t[0]![0], t[0]![1], zt], [t[i]![0], t[i]![1], zt], [t[i + 1]![0], t[i + 1]![1], zt]);
-
+  for (let k = 0; k < STRAKES.length - 1; k++) {
+    const [ax, ay] = sectionPoint(wt, dt, ht, STRAKES[k]!, -1);
+    const [bx, by] = sectionPoint(wt, dt, ht, STRAKES[k + 1]!, -1);
+    pos.push(ax, ay, zt, -bx, by, zt, bx, by, zt, ax, ay, zt, -ax, ay, zt, -bx, by, zt);
+    faceStrake.push(-1, -1);
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute([...hull, ...strake], 3));
-  g.addGroup(0, hull.length / 3, 0);
-  g.addGroup(hull.length / 3, strake.length / 3, 1);
-  g.computeVertexNormals();
-  return g;
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const rail = shade('timber', 0.55);
+  const plankA = shade('timber', 1.0);
+  const plankB = shade('timber', 0.86);
+  const boot = shade('whitewash', 0.95);
+  const bottom = shade('roofRed', 0.85);
+  const painted = paint(g, 'timber', {
+    jitter: 0.03,
+    faceColor: (_x, cy, _z, f) => {
+      const k = faceStrake[f] ?? 0;
+      if (k === -1) return plankB;
+      if (k === 0) return rail;
+      if (cy < -0.05) return bottom;
+      if (cy < 0.12) return boot;
+      return k % 2 === 0 ? plankA : plankB;
+    },
+  });
+  g.dispose();
+  return painted;
 }
 
 function buildDeck(): THREE.BufferGeometry {
@@ -86,29 +93,26 @@ function buildDeck(): THREE.BufferGeometry {
   for (let s = 0; s < STATIONS.length - 1; s++) {
     const [z0, w0, , h0] = STATIONS[s]!;
     const [z1, w1, , h1] = STATIONS[s + 1]!;
-    const y0 = h0 - DECK_DROP;
-    const y1 = h1 - DECK_DROP;
-    const a = [-w0 * 0.93, y0, z0], b = [w0 * 0.93, y0, z0];
-    const c = [-w1 * 0.93, y1, z1], d = [w1 * 0.93, y1, z1];
-    pos.push(...a, ...c, ...b, ...b, ...c, ...d);
+    const y0 = h0 - DECK_DROP, y1 = h1 - DECK_DROP;
+    pos.push(-w0 * 0.93, y0, z0, -w1 * 0.93, y1, z1, w0 * 0.93, y0, z0, w0 * 0.93, y0, z0, -w1 * 0.93, y1, z1, w1 * 0.93, y1, z1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
   return g;
 }
 
-/** Mainsail as a small grid so it can billow. Boom-local: luff along y at z=0, foot along +z. */
+/** Mainsail grid in boom space: luff along y at z = 0, foot along +z. */
 function buildSail(): THREE.BufferGeometry {
   const pos: number[] = [];
   const idx: number[] = [];
-  const height = MAST_HEIGHT - BOOM_HEIGHT - 0.4;
+  const height = MAST_HEIGHT - BOOM_HEIGHT - 0.3;
   for (let r = 0; r <= SAIL_ROWS; r++) {
     const v = r / SAIL_ROWS;
     for (let c = 0; c <= SAIL_COLS; c++) {
       const u = c / SAIL_COLS;
-      // Triangle: foot is full boom length, head narrows to a point at the top.
-      pos.push(0, v * height, u * BOOM_LENGTH * (1 - v) * 0.98);
+      // Slight roach: the leech curves out a little.
+      const chord = BOOM_LENGTH * (1 - v) * 0.98 + Math.sin(v * Math.PI) * 0.35;
+      pos.push(0, v * height, u * chord);
     }
   }
   const row = SAIL_COLS + 1;
@@ -121,11 +125,24 @@ function buildSail(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
-  // Flat shading needs non-indexed geometry for per-face normals.
-  const flat = g.toNonIndexed();
-  flat.computeVertexNormals();
+  const seam = shade('whitewash', 0.9, 'sand', 0.3);
+  const cloth = shade('whitewash', 1.02);
+  const painted = paint(g, 'whitewash', {
+    jitter: 0.01,
+    // Horizontal cloth panels with darker seams, like a real cross-cut sail.
+    faceColor: (_x, cy) => (Math.floor(cy / ((MAST_HEIGHT - BOOM_HEIGHT) / SAIL_ROWS)) % 2 === 0 ? cloth : seam),
+  });
   g.dispose();
-  return flat;
+  return painted;
+}
+
+function buildPennant(): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(0.9, 0.22, 5, 1);
+  g.rotateY(-Math.PI / 2); // lie along +z
+  g.translate(0, 0, 0.45);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) * (1 - p.getZ(i) / 0.98)); // taper
+  return paint(g, 'roofRed', { jitter: 0, sway: (_t, _x, _y, z) => (z / 0.9) * 0.6, swayFrequency: 6 });
 }
 
 export class BoatModel {
@@ -133,7 +150,7 @@ export class BoatModel {
   /** Rolls and pitches with the waves; child of root (which only yaws). */
   readonly body = new THREE.Group();
   private readonly boomPivot = new THREE.Group();
-  private readonly sail: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+  private readonly sail: THREE.Mesh;
   private readonly sailRest: Float32Array;
   private readonly pennant: THREE.Mesh;
   private boomAngle = 0;
@@ -144,101 +161,97 @@ export class BoatModel {
     this.root.name = 'boat';
     this.root.rotation.order = 'YXZ';
     this.body.rotation.order = 'YXZ';
+    this.body.scale.setScalar(BOAT_VISUAL_SCALE);
     this.root.add(this.body);
 
-    const hull = new THREE.Mesh(buildHull(), [flatMaterial('hull', { doubleSide: true }), flatMaterial('accent', { doubleSide: true })]);
-    hull.name = 'hull';
-    const deck = new THREE.Mesh(buildDeck(), flatMaterial('deck'));
-    this.body.add(hull, deck);
-
-    // Cabin / seat block and tiller.
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.45, 1.4), flatMaterial('hullDark'));
-    cabin.position.set(0, 0.85, 0.3);
-    const tiller = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.2), flatMaterial('hullDark'));
-    tiller.position.set(0, 1.0, 3.0);
-    this.body.add(cabin, tiller);
-
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, MAST_HEIGHT, 6), flatMaterial('hullDark'));
+    const hull = new THREE.Mesh(buildHull(), stylisedDoubleMaterial);
+    const deck = paintedMesh(buildDeck(), shade('timber', 1.12, 'sand', 0.35), { jitter: 0.05 });
+    const cabin = paintedMesh(new THREE.BoxGeometry(1.3, 0.5, 1.5), 'whitewash', { ao: 0.4 });
+    cabin.position.set(0, 0.9, 0.4);
+    const roof = paintedMesh(new THREE.BoxGeometry(1.45, 0.1, 1.65), shade('timber', 1.05, 'sand', 0.25));
+    roof.position.set(0, 1.18, 0.4);
+    const tiller = paintedMesh(new THREE.BoxGeometry(0.1, 0.1, 1.2), shade('timber', 0.6));
+    tiller.position.set(0, 1.05, 3.0);
+    const mast = paintedMesh(new THREE.CylinderGeometry(0.07, 0.11, MAST_HEIGHT, 6), shade('timber', 0.8));
     mast.position.set(0, MAST_HEIGHT / 2 + 0.5, MAST_Z);
-    this.body.add(mast);
+    this.body.add(hull, deck, cabin, roof, tiller, mast);
 
     this.boomPivot.position.set(0, BOOM_HEIGHT, MAST_Z);
-    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, BOOM_LENGTH, 5), flatMaterial('hullDark'));
+    const boom = paintedMesh(new THREE.CylinderGeometry(0.06, 0.07, BOOM_LENGTH, 5), shade('timber', 0.8));
     boom.rotation.x = Math.PI / 2;
     boom.position.z = BOOM_LENGTH / 2;
     this.boomPivot.add(boom);
 
     const sailGeo = buildSail();
     this.sailRest = Float32Array.from(sailGeo.getAttribute('position').array);
-    this.sail = new THREE.Mesh(sailGeo, flatMaterial('sail', { doubleSide: true }));
+    this.sail = new THREE.Mesh(sailGeo, clothMaterial);
     this.sail.position.y = 0.08;
     this.boomPivot.add(this.sail);
     this.body.add(this.boomPivot);
 
-    // Forestay line for silhouette.
-    const stay = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 3), flatMaterial('rope'));
-    const top = new THREE.Vector3(0, MAST_HEIGHT + 0.3, MAST_Z);
-    const bow = new THREE.Vector3(0, 1.15, -3.6);
-    stay.position.copy(top).add(bow).multiplyScalar(0.5);
-    stay.scale.y = top.distanceTo(bow);
-    stay.lookAt(bow);
-    stay.rotateX(Math.PI / 2);
-    this.body.add(stay);
+    // Forestay and backstay lines for silhouette.
+    const top = new THREE.Vector3(0, MAST_HEIGHT + 0.4, MAST_Z);
+    for (const end of [new THREE.Vector3(0, 1.25, -3.7), new THREE.Vector3(0, 1.0, 3.35)]) {
+      const stay = paintedMesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 3), shade('ink', 1.4));
+      stay.position.copy(top).add(end).multiplyScalar(0.5);
+      stay.scale.y = top.distanceTo(end);
+      stay.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), end.clone().sub(top).normalize());
+      this.body.add(stay);
+    }
 
-    // Masthead pennant: points downwind, the player's most direct wind cue.
-    const pg = new THREE.BufferGeometry();
-    pg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.18, 0, 0, -0.18, 0, 0, 0, 1.3], 3));
-    pg.computeVertexNormals();
-    this.pennant = new THREE.Mesh(pg, flatMaterial('accent', { doubleSide: true }));
+    this.pennant = new THREE.Mesh(buildPennant(), clothMaterial);
     this.pennant.position.set(0, MAST_HEIGHT + 0.55, MAST_Z);
     this.body.add(this.pennant);
 
     this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.castShadow = true;
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
     });
+    // Thin curved cloth would shadow itself (acne); it only casts.
+    this.sail.receiveShadow = false;
+    this.pennant.receiveShadow = false;
   }
 
   /**
    * @param twa signed true wind angle (radians, + = wind over starboard)
    * @param sail sail setting 0–1
    * @param efficiency polar efficiency 0–1 at the current angle
-   * @param windStrength normalised wind strength
-   * @param heading boat heading (for the world-space pennant)
-   * @param windFrom wind "from" bearing
    */
   animate(dt: number, twa: number, sail: number, efficiency: number, windStrength: number, heading: number, windFrom: number): void {
     this.time += dt;
     const side = twa >= 0 ? 1 : -1;
     const absTwa = Math.abs(twa);
 
-    // Boom swings to leeward; wider as we bear away from the wind.
     const target = -side * clamp((absTwa - 25 * DEG) * 0.55, 4 * DEG, 80 * DEG);
     this.boomAngle = damp(this.boomAngle, target, 2.2, dt);
     this.boomPivot.rotation.y = this.boomAngle;
 
-    // Sail hoist (scale from boom) and billow.
     this.sail.scale.y = 0.06 + 0.94 * sail;
     this.sail.visible = sail > 0.01;
     const filled = efficiency > 0.2;
-    this.belly = damp(this.belly, filled ? 0.55 * windStrength * efficiency : 0.12, 3, dt);
-    const luff = filled ? 0 : 0.18 * Math.sin(this.time * 22);
+    // Belly grows with wind strength and how well the sail is drawing.
+    this.belly = damp(this.belly, filled ? (0.3 + 0.45 * windStrength) * efficiency : 0.1, 3, dt);
+    const luff = filled ? 0.015 * windStrength : 0.2;
     const posAttr = this.sail.geometry.getAttribute('position') as THREE.BufferAttribute;
     const arr = posAttr.array as Float32Array;
+    const height = MAST_HEIGHT - BOOM_HEIGHT;
     for (let i = 0; i < arr.length; i += 3) {
       const y = this.sailRest[i + 1]!;
       const z = this.sailRest[i + 2]!;
-      const u = z / BOOM_LENGTH; // 0 at the luff, 1 at the leech
-      const v = y / (MAST_HEIGHT - BOOM_HEIGHT);
-      const shape = Math.sin(Math.PI * clamp(u / Math.max(1 - v, 0.05), 0, 1)) * (1 - v * 0.6);
-      arr[i] = -side * (this.belly * shape) + luff * shape * Math.sin(this.time * 9 + u * 6);
+      const v = y / height;
+      const chord = Math.max(BOOM_LENGTH * (1 - v), 0.05);
+      const u = clamp(z / chord, 0, 1);
+      // Camber: deepest ~40% back from the luff, flatter near the head.
+      const shape = Math.sin(Math.PI * u ** 0.8) * (1 - v * 0.55);
+      arr[i] = -side * this.belly * shape + luff * shape * Math.sin(this.time * (filled ? 7 : 22) + u * 6 + v * 3);
     }
     posAttr.needsUpdate = true;
     this.sail.geometry.computeVertexNormals();
 
-    // Pennant streams downwind in world space, converted to the boat frame.
     const downwind = windFrom + Math.PI;
     this.pennant.rotation.y = -(downwind - heading) + Math.PI;
-    this.pennant.rotation.z = Math.sin(this.time * 14) * 0.25;
   }
 
   dispose(): void {

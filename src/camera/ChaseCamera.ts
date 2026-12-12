@@ -1,20 +1,30 @@
 /**
  * Third-person chase camera for sailing.
- * Swings smoothly behind the boat's heading, looks a little ahead along the
- * velocity, can be orbited with a mouse drag (recentres after a pause) and
- * zoomed with the wheel or +/-. Never dips below the water.
+ * Lags smoothly behind the boat's heading, looks a little ahead along the
+ * velocity, eases out as speed builds, shares a little of the boat's roll,
+ * can be orbited with a mouse drag (recentres after a pause) and zoomed with
+ * the wheel or +/-. Never dips below the water. A fixed `override` pose is
+ * used by photo mode (screenshot presets).
  */
 import * as THREE from 'three';
 import { CAMERA } from '../config';
 import { clamp, damp, dampAngle } from '../core/math';
 
+export interface CameraPose {
+  position: THREE.Vector3Like;
+  target: THREE.Vector3Like;
+  fov?: number;
+}
+
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
+  override: CameraPose | null = null;
   private yaw = 0;
   private orbitOffset = 0;
   private pitchOffset = 0;
   private distance: number = CAMERA.DISTANCE;
   private targetDistance: number = CAMERA.DISTANCE;
+  private roll = 0;
   private sinceDrag = Infinity;
   private dragging = false;
   private lastX = 0;
@@ -45,7 +55,7 @@ export class ChaseCamera {
   private readonly onMove = (e: PointerEvent): void => {
     if (!this.dragging) return;
     this.orbitOffset -= (e.clientX - this.lastX) * 0.006;
-    this.pitchOffset = clamp(this.pitchOffset + (e.clientY - this.lastY) * 0.004, -0.25, 0.7);
+    this.pitchOffset = clamp(this.pitchOffset + (e.clientY - this.lastY) * 0.004, -0.25, 0.8);
     this.lastX = e.clientX;
     this.lastY = e.clientY;
     this.sinceDrag = 0;
@@ -66,11 +76,31 @@ export class ChaseCamera {
     this.camera.updateProjectionMatrix();
   }
 
-  update(dt: number, target: THREE.Vector3, heading: number, vx: number, vz: number, waterAt: (x: number, z: number) => number): void {
-    if (!this.initialised) {
-      this.yaw = heading;
-      this.initialised = true;
+  /** Orbit offsets (radians) for scripted shots; pauses auto-recentre. */
+  setOrbit(yawOffset: number, pitchOffset: number, distance?: number): void {
+    this.orbitOffset = yawOffset;
+    this.pitchOffset = pitchOffset;
+    this.sinceDrag = -1e9;
+    if (distance) this.targetDistance = this.distance = distance;
+  }
+
+  update(dt: number, target: THREE.Vector3, heading: number, vx: number, vz: number, boatRoll: number, waterAt: (x: number, z: number) => number): void {
+    if (this.override) {
+      const o = this.override;
+      this.camera.position.set(o.position.x, o.position.y, o.position.z);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(o.target.x, o.target.y, o.target.z);
+      if (o.fov && this.camera.fov !== o.fov) {
+        this.camera.fov = o.fov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
     }
+    if (this.camera.fov !== CAMERA.FOV) {
+      this.camera.fov = CAMERA.FOV;
+      this.camera.updateProjectionMatrix();
+    }
+    if (!this.initialised) this.yaw = heading;
     this.yaw = dampAngle(this.yaw, heading, CAMERA.YAW_FOLLOW, dt);
     if (!this.dragging) {
       this.sinceDrag += dt;
@@ -79,25 +109,24 @@ export class ChaseCamera {
         this.pitchOffset = damp(this.pitchOffset, 0, 1.5, dt);
       }
     }
-    this.distance = damp(this.distance, this.targetDistance, 5, dt);
+    const speed = Math.hypot(vx, vz);
+    this.distance = damp(this.distance, this.targetDistance + speed * CAMERA.SPEED_ZOOM, 2.5, dt);
 
-    this.focus.set(target.x + vx * CAMERA.LOOK_AHEAD_S, target.y + 2.5, target.z + vz * CAMERA.LOOK_AHEAD_S);
-
+    this.focus.set(target.x + vx * CAMERA.LOOK_AHEAD_S, target.y + 3, target.z + vz * CAMERA.LOOK_AHEAD_S);
     const yaw = this.yaw + this.orbitOffset;
     const elevation = Math.atan(CAMERA.HEIGHT_RATIO) + this.pitchOffset;
     const horiz = Math.cos(elevation) * this.distance;
-    // Behind the boat = opposite of its heading vector (sin h, -cos h).
-    this.desired.set(
-      this.focus.x - Math.sin(yaw) * horiz,
-      this.focus.y + Math.sin(elevation) * this.distance,
-      this.focus.z + Math.cos(yaw) * horiz,
-    );
+    this.desired.set(this.focus.x - Math.sin(yaw) * horiz, this.focus.y + Math.sin(elevation) * this.distance, this.focus.z + Math.cos(yaw) * horiz);
     const minY = waterAt(this.desired.x, this.desired.z) + 1.5;
     if (this.desired.y < minY) this.desired.y = minY;
 
-    const k = 1 - Math.exp(-CAMERA.POSITION_FOLLOW * dt);
-    this.camera.position.lerp(this.desired, this.initialised && this.camera.position.lengthSq() > 0 ? k : 1);
+    const k = this.initialised ? 1 - Math.exp(-CAMERA.POSITION_FOLLOW * dt) : 1;
+    this.initialised = true;
+    this.camera.position.lerp(this.desired, k);
+    this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.focus);
+    this.roll = damp(this.roll, boatRoll * CAMERA.ROLL_SHARE, 3, dt);
+    this.camera.rotateZ(this.roll);
   }
 
   dispose(): void {

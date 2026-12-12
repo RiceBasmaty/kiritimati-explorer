@@ -7,7 +7,7 @@ import { BOAT } from '../config';
 import { angleDiff, damp, dampAngle } from '../core/math';
 import type { Collider } from '../world/colliders';
 import type { WindSample } from '../world/Wind';
-import { BoatModel } from './BoatModel';
+import { BOAT_VISUAL_SCALE, BoatModel } from './BoatModel';
 import {
   type BoatInput,
   type BoatState,
@@ -17,23 +17,24 @@ import {
   stepBoat,
   trueWindAngle,
 } from './BoatPhysics';
-import { Wake } from './Wake';
+import { WakeTrail } from './WakeTrail';
 
-const HALF_LENGTH = 3.2;
-const HALF_BEAM = 1.1;
+const HALF_LENGTH = 3.2 * BOAT_VISUAL_SCALE;
+const HALF_BEAM = 1.1 * BOAT_VISUAL_SCALE;
 
 export class Boat {
   readonly state: BoatState;
   private readonly prev: BoatState;
   readonly model = new BoatModel();
-  readonly wake = new Wake();
+  readonly wake = new WakeTrail();
 
   /** Interpolated render-time pose (what the camera should follow). */
   readonly renderPosition = new THREE.Vector3();
   renderHeading = 0;
 
   private pitch = 0;
-  private roll = 0;
+  /** Current visual roll (radians, + = heeling to port), for the camera. */
+  roll = 0;
   private bob = 0;
 
   constructor(initial: Partial<BoatState> = {}) {
@@ -64,6 +65,7 @@ export class Boat {
   place(x: number, z: number, heading: number): void {
     Object.assign(this.state, { x, z, heading, vx: 0, vz: 0, yawRate: 0 });
     Object.assign(this.prev, this.state);
+    this.wake.reset();
   }
 
   render(alpha: number, dt: number, wind: WindSample, heightAt: (x: number, z: number) => number): void {
