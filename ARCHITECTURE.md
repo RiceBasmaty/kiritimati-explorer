@@ -78,8 +78,14 @@ src/
     terrain.ts         Heightfield terrain (chunked) and radial island profiles
     land.ts            Polygon helpers: rotate, inside test, signed distance
     props.ts           Palms, trees, rocks, houses, towers, flags, buoys
+  buildings/           Building library (docs/AUDIT-AND-PLAN.md §3.3)
+    kit.ts             Mesher (lot frame, flat colours) + facades, windows, awnings, railings, roofs
+    library.ts         Archetype contract and per-region registry
+    au.ts              Sydney library: 12 generic archetypes (terraces … CBD towers)
+    landmarks/         Hero landmarks at real size (operaHouse.ts: Utzon's spherical shells)
   dev/
     photoMode.ts       ?shot=<preset> camera presets for screenshots
+    gallery.ts         ?gallery=<region>[&view=opera]: review page for a library and its landmarks
   ui/                  HUD, title screen, debug panel, chart (M) + minimap, credits (plain DOM + CSS)
   data/
     places.json        Content

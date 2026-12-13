@@ -28,6 +28,7 @@ npm run dev          # http://localhost:5173
 | `npm run typecheck` | `tsc --noEmit` in strict mode                     |
 | `npm run check`     | Type-check and tests together (use before commit) |
 | `npm run shots`     | Render every photo-mode preset (incl. a top-down of each island) to `shots/*.png` |
+| `npm run gallery`   | Screenshot the building gallery (`?gallery=au`, library and Opera House views) to `shots/gallery/` |
 | `npm run geocheck`  | Top-down render of each island with the real OSM coastline overlaid in red → `shots/geocheck/` |
 | `npm run geo:build` | Rebuild the island data from OpenStreetMap/Overture + Copernicus DEM (Python; see [tools/geo](tools/geo/README.md)) |
 
@@ -100,6 +101,15 @@ Every colour comes from 16 named tokens in
 [`src/style/palette.ts`](src/style/palette.ts); lighting, sky and fog come from
 one time-of-day preset in [`src/style/timeOfDay.ts`](src/style/timeOfDay.ts).
 To restyle the game, change those two files.
+
+## Building library
+
+Open `http://localhost:5173/?gallery=au` to browse Sydney's generic building
+archetypes on sample lots (click one in the panel to frame it), or
+`?gallery=au&view=opera` for the Opera House. Each region gets its own
+library in `src/buildings/<region>.ts`; archetypes are parametric builders on
+a rectangular lot, drawn with the kit in `src/buildings/kit.ts` (flat colours,
+no textures). Landmarks live in `src/buildings/landmarks/`.
 
 ## Adding content
 

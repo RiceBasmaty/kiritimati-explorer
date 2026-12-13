@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { DEG, seededRandom } from '../core/math';
 import { Batch } from '../kit/batch';
+import { buildOperaHouse } from '../buildings/landmarks/operaHouse';
 import { addFlag, addRock } from '../kit/props';
 import { shade } from '../style/palette';
 import { circleCollider } from '../world/colliders';
@@ -111,42 +112,17 @@ function place(g: THREE.Object3D, [x, z]: [number, number], y: number, bearingDe
 
 
 /**
- * Authored in "design units" around the podium centre (podium 21 × 31,
- * opening of the shells to the north), then scaled to the real footprint
- * (≈ 115 × 170 m) and height.
+ * The landmark model (src/buildings/landmarks/operaHouse.ts) is authored at
+ * real size with its podium centre 12 m south of the model origin; shift it
+ * so the OSM footprint centroid sits on the site.
  */
 function operaHouse(pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
-  const b = new Batch(400);
-  const podiumH = 3.2;
-  const podiumTone = shade('sand', 1.0, 'timber', 0.1);
-  b.add(new THREE.BoxGeometry(21, podiumH + 2, 31), podiumTone, [0, podiumH / 2 - 1.4, 0], [0, 0, 0], 1, { ao: 2 });
-  // Monumental steps on the city (south) side.
-  for (let i = 0; i < 4; i++) b.add(new THREE.BoxGeometry(17, 0.8, 2.2), podiumTone, [0, 0.4 + i * 0.7, 17.5 - i * 1.6]);
-  const top = podiumH - 0.4;
-  const tile = shade('whitewash', 1);
-  const tileAlt = shade('whitewash', 0.92, 'sand', 0.25);
-  const tiles = { faceColor: (_x: number, _y: number, _z: number, f: number) => ((f >> 1) % 3 === 0 ? tileAlt : tile), jitter: 0.015, doubleSide: true } as const;
-  // Two halls side by side (Concert Hall west, the larger); shells step down toward the south.
-  const halls = [
-    { dx: -5.2, shells: [[-12.5, 9.5, 7.5, 15.5], [-6.5, 8.5, 6.5, 12.5], [-1.5, 7.2, 5.5, 9.5]] },
-    { dx: 5.2, shells: [[-10.5, 8.5, 6.8, 13], [-5, 7.6, 6, 10.5], [0, 6.6, 5, 8]] },
-  ] as const;
-  for (const hall of halls) {
-    for (const [dz, w, d, h] of hall.shells) {
-      b.add(shellGeometry(w, d, h), 'whitewash', [hall.dx, top, dz], [0, 0, 0], 1, tiles);
-      b.add(glassWall(w * 0.92, h * 0.9, d), shade('glass', 0.75, 'timber', 0.2), [hall.dx, top, dz], [0, 0, 0], 1, { doubleSide: true, jitter: 0.08 });
-    }
-    // Smaller shell facing backwards to close each hall.
-    b.add(shellGeometry(6.5, 4.5, 7), 'whitewash', [hall.dx, top, 8.5], [0, Math.PI, 0], 1, tiles);
-  }
-  // Restaurant shells on the south-west corner.
-  b.add(shellGeometry(4.6, 3.5, 5.5), 'whitewash', [-7.5, top, 11.5], [0, 0.4, 0], 1, tiles);
-  b.add(shellGeometry(3.6, 2.8, 4), 'whitewash', [-7.8, top, 14], [0, Math.PI + 0.4, 0], 1, tiles);
-
-  // Real footprint (≈ 115 × 170 m) and real height of the highest shell.
-  const fh = (s * 170) / 31;
-  const fv = (s * HEIGHTS.operaShell) / (top + 15.5);
-  return place(b.build('opera-house'), pos, ground(pos[0], pos[1]) - 0.3, SITES.opera.bearing, { x: fh, y: fv, z: fh });
+  const { group } = buildOperaHouse();
+  group.position.z = 12;
+  const g = new THREE.Group();
+  g.name = 'opera-house';
+  g.add(group);
+  return place(g, pos, ground(pos[0], pos[1]) - 0.3, SITES.opera.bearing, s);
 }
 
 // ---------------------------------------------------------------------------
@@ -332,73 +308,3 @@ function hornbyLight(pos: [number, number], s: number, ground: (x: number, z: nu
   b.add(new THREE.CylinderGeometry(2.6, 2.8, 1.4, 10), shade('sand', 0.9), [0, -0.2, 0]);
   return place(b.build('hornby-light'), pos, ground(pos[0], pos[1]) - 0.4, 0, (s * HEIGHTS.hornby) / 15.1);
 }
-
-// ---------------------------------------------------------------------------
-// Shell geometry (shared by the Opera House)
-// ---------------------------------------------------------------------------
-
-/** Centre of the sphere through four points (circumsphere). */
-function circumcentre(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3): THREE.Vector3 {
-  // Solve 2(p_i − a)·x = |p_i|² − |a|² for i = b, c, d.
-  const rows = [b, c, d].map((p) => [2 * (p.x - a.x), 2 * (p.y - a.y), 2 * (p.z - a.z), p.lengthSq() - a.lengthSq()]);
-  const m = new THREE.Matrix3().set(rows[0]![0]!, rows[0]![1]!, rows[0]![2]!, rows[1]![0]!, rows[1]![1]!, rows[1]![2]!, rows[2]![0]!, rows[2]![1]!, rows[2]![2]!);
-  return new THREE.Vector3(rows[0]![3]!, rows[1]![3]!, rows[2]![3]!).applyMatrix3(m.invert());
-}
-
-/**
- * One Opera House shell: two spherical triangles (left and right halves)
- * cut from a single sphere, meeting at a ridge that rises to a tip over the
- * open front. Opening faces -z.
- */
-function shellGeometry(width: number, depth: number, h: number, subdiv = 6, crease = 0.26): THREE.BufferGeometry {
-  const T = new THREE.Vector3(0, h, -depth * 0.32);
-  const L = new THREE.Vector3(-width / 2, 0, 0);
-  const R = new THREE.Vector3(width / 2, 0, 0);
-  const B = new THREE.Vector3(0, 0, depth);
-  const C = circumcentre(T, L, R, B);
-  const radius = C.distanceTo(T);
-  const onSphere = (p: THREE.Vector3): THREE.Vector3 => p.clone().sub(C).setLength(radius).add(C);
-  const pos: number[] = [];
-  const patch = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, sideIsA: boolean): void => {
-    const P = (i: number, j: number): THREE.Vector3 => {
-      const u = i / subdiv, v = j / subdiv;
-      const q = onSphere(a.clone().multiplyScalar(1 - u - v).addScaledVector(b, u).addScaledVector(c, v));
-      // Crease: lift the spine (the B–T edge shared by both halves) so the two
-      // lobes meet at a sharp ridge instead of one smooth dome.
-      const wSide = sideIsA ? 1 - u - v : v;
-      const wTop = sideIsA ? v : 1 - u - v;
-      const lift = crease * h * (1 - wSide) * Math.sin(Math.PI * Math.min(1, wTop * 1.15));
-      return q.add(q.clone().sub(C).setLength(lift));
-    };
-    for (let i = 0; i < subdiv; i++) {
-      for (let j = 0; j < subdiv - i; j++) {
-        const p0 = P(i, j), p1 = P(i + 1, j), p2 = P(i, j + 1);
-        pos.push(...p0.toArray(), ...p1.toArray(), ...p2.toArray());
-        if (i + j < subdiv - 1) {
-          const p3 = P(i + 1, j + 1);
-          pos.push(...p1.toArray(), ...p3.toArray(), ...p2.toArray());
-        }
-      }
-    }
-  };
-  patch(L, B, T, true);
-  patch(T, B, R, false);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return g;
-}
-
-/** Recessed glass wall filling a shell's front opening, with bronze mullions. */
-function glassWall(width: number, h: number, depth: number): THREE.BufferGeometry {
-  const g = new THREE.BufferGeometry();
-  const T = [0, h * 0.94, -depth * 0.12];
-  const cols = 6;
-  const pos: number[] = [];
-  for (let i = 0; i < cols; i++) {
-    const x0 = -width / 2 + (width * i) / cols, x1 = x0 + width / cols;
-    pos.push(x0, 0, 0.5, x1, 0, 0.5, T[0]!, T[1]!, T[2]! + 0.5);
-  }
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return g;
-}
-
