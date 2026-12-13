@@ -28,6 +28,7 @@ npm run dev          # http://localhost:5173
 | `npm run typecheck` | `tsc --noEmit` in strict mode                     |
 | `npm run check`     | Type-check and tests together (use before commit) |
 | `npm run shots`     | Render every photo-mode preset (incl. a top-down of each island) to `shots/*.png` |
+| `npm run models`    | Rebuild landmark models in Blender (`tools/blender/`) to `public/models/` |
 | `npm run gallery`   | Screenshot the building gallery (`?gallery=au`, library and Opera House views) to `shots/gallery/` |
 | `npm run geocheck`  | Top-down render of each island with the real OSM coastline overlaid in red → `shots/geocheck/` |
 | `npm run geo:build` | Rebuild the island data from OpenStreetMap/Overture + Copernicus DEM (Python; see [tools/geo](tools/geo/README.md)) |
@@ -110,6 +111,17 @@ archetypes on sample lots (click one in the panel to frame it), or
 library in `src/buildings/<region>.ts`; archetypes are parametric builders on
 a rectangular lot, drawn with the kit in `src/buildings/kit.ts` (flat colours,
 no textures). Landmarks live in `src/buildings/landmarks/`.
+
+Hero landmarks are modelled in Blender by script (`tools/blender/*.py`),
+exported as GLB with palette colours baked into vertex colours, and drawn
+with the same stylised material as everything else. To rebuild them:
+
+```bash
+python3 -m venv tools/blender/.venv && tools/blender/.venv/bin/pip install -r tools/blender/requirements.txt
+npm run models
+```
+
+Pass `--blend out.blend` to the script to open the result in Blender.
 
 ## Adding content
 

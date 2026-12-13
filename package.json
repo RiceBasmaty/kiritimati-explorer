@@ -19,13 +19,15 @@
     "gallery": "node scripts/gallery.mjs",
     "geocheck": "node scripts/geocheck.mjs",
     "geo:build": "cd tools/geo && .venv/bin/python build.py",
-    "geo:layout": "cd tools/geo && .venv/bin/python layout.py"
+    "geo:layout": "cd tools/geo && .venv/bin/python layout.py",
+    "models": "tools/blender/.venv/bin/python tools/blender/opera_house.py && gltf-transform quantize tools/blender/out/opera-house.raw.glb public/models/au/opera-house.glb --quantize-position 14 --quantize-normal 8 --quantize-color 8"
   },
   "dependencies": {
     "postprocessing": "^6.39.6",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@gltf-transform/cli": "^4.5.1",
     "@types/node": "^22.20.8",
     "@types/three": "^0.187.0",
     "playwright": "^1.63.0",

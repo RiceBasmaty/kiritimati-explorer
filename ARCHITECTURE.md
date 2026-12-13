@@ -82,7 +82,7 @@ src/
     kit.ts             Mesher (lot frame, flat colours) + facades, windows, awnings, railings, roofs
     library.ts         Archetype contract and per-region registry
     au.ts              Sydney library: 12 generic archetypes (terraces … CBD towers)
-    landmarks/         Hero landmarks at real size (operaHouse.ts: Utzon's spherical shells)
+    landmarks/         Hero landmarks at real size: GLB from tools/blender/ via loader.ts (shared stylised material)
   dev/
     photoMode.ts       ?shot=<preset> camera presets for screenshots
     gallery.ts         ?gallery=<region>[&view=opera]: review page for a library and its landmarks

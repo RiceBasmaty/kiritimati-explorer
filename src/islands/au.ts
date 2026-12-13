@@ -112,13 +112,11 @@ function place(g: THREE.Object3D, [x, z]: [number, number], y: number, bearingDe
 
 
 /**
- * The landmark model (src/buildings/landmarks/operaHouse.ts) is authored at
- * real size with its podium centre 12 m south of the model origin; shift it
- * so the OSM footprint centroid sits on the site.
+ * The landmark model (src/buildings/landmarks/operaHouse.ts, made in Blender)
+ * is authored at real size with its footprint centred on the origin.
  */
 function operaHouse(pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
   const { group } = buildOperaHouse();
-  group.position.z = 12;
   const g = new THREE.Group();
   g.name = 'opera-house';
   g.add(group);

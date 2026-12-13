@@ -8,3 +8,6 @@ shots/
 tools/geo/.cache/
 tools/geo/.venv/
 __pycache__/
+tools/blender/.venv/
+tools/blender/out/
+*.blend1

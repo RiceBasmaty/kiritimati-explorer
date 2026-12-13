@@ -27,6 +27,7 @@ const VIEWS = {
     'opera-south': '&view=opera&hideui&cam=60,30,250,0,22,0',
     'opera-water': '&view=opera&hideui&cam=-60,6,-260,0,30,-20',
     'opera-aerial': '&view=opera&hideui&cam=-150,230,-190,0,10,-5',
+    'opera-reference': '&view=opera&hideui&cam=-235,95,-150,0,18,-5',
     terraces: '&focus=au.terrace-victorian&hideui',
     federation: '&focus=au.federation-bungalow&hideui',
     cottage: '&focus=au.weatherboard-cottage&hideui',

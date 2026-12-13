@@ -87,25 +87,18 @@ function layoutLibrary(archetypes: readonly Archetype[], scene: THREE.Scene): { 
   return { plots, extent };
 }
 
-function buildOperaScene(scene: THREE.Scene): { focus: THREE.Vector3; height: number; triangles: number } {
-  const { group, info, triangles } = buildOperaHouse();
+function buildOperaScene(scene: THREE.Scene, onReady: (triangles: number) => void): { focus: THREE.Vector3; height: number } {
+  const { group, info } = buildOperaHouse(onReady);
   scene.add(group);
   const g = new Mesher();
-  // Bennelong Point: a paved forecourt and broadwalk, harbour all round.
-  groundRect(g, -75, -100, 75, 120, 0.02, shade('whitewash', 0.88, 'sand', 0.4));
-  groundRect(g, -75, 120, 75, 220, 0.0, shade('foliageLight', 0.95));
+  // Harbour all round Bennelong Point; the model carries its own broadwalk and forecourt.
   const water = shade('deepWater', 1.1, 'shallowWater', 0.35);
-  groundRect(g, -900, -900, 900, -100, -1.2, water);
-  groundRect(g, -900, -100, -75, 900, -1.2, water);
-  groundRect(g, 75, -100, 900, 900, -1.2, water);
-  groundRect(g, -75, 220, 75, 900, -0.02, shade('foliageLight', 0.95));
-  // Sea walls.
-  g.box(0, -1.2, -100.5, 150, 1.25, 1, shade('sand', 0.8, 'rock', 0.3));
-  g.box(-75.5, -1.2, 60, 1, 1.25, 320, shade('sand', 0.8, 'rock', 0.3));
-  g.box(75.5, -1.2, 60, 1, 1.25, 320, shade('sand', 0.8, 'rock', 0.3));
+  groundRect(g, -1200, -1200, 1200, 1200, -1.2, water);
+  groundRect(g, -80, info.halfZ + 24, 80, 600, 0.02, shade('foliageLight', 0.95));
+  groundRect(g, -80, info.halfZ - 2, 80, info.halfZ + 24, 0.03, shade('whitewash', 0.88, 'sand', 0.4));
   const gm = g.build('opera-ground', false);
   if (gm) scene.add(gm);
-  return { focus: new THREE.Vector3(0, 25, -10), height: info.height, triangles };
+  return { focus: new THREE.Vector3(0, 22, 0), height: info.height };
 }
 
 function panel(region: string, name: string, plots: Plot[], onFocus: (p: Plot) => void, note: string): HTMLElement {
@@ -195,15 +188,21 @@ export async function runGallery(container: HTMLElement, region: string, params:
 
   let shadowExtent = 160;
   let stats = { triangles: 0 };
+  let ready = true;
   if (view === 'opera') {
-    const o = buildOperaScene(scene);
-    stats = { triangles: o.triangles };
+    ready = false;
+    const o = buildOperaScene(scene, (tris) => {
+      stats = { triangles: tris };
+      t.querySelector('span')!.textContent = `Landmark · modelled in Blender · real size (${o.height.toFixed(0)} m above the point) · ${tris.toLocaleString()} triangles`;
+      ready = true;
+      frames = 0;
+    });
     controls.target.copy(o.focus);
     camera.position.set(-170, 70, -200);
     shadowExtent = 160;
     const t = document.createElement('div');
     t.className = 'gallery-title';
-    t.innerHTML = `Sydney Opera House<span>Landmark · real size (${o.height.toFixed(0)} m above the point) · ${o.triangles.toLocaleString()} triangles</span>`;
+    t.innerHTML = 'Sydney Opera House<span>loading…</span>';
     if (!hideUi) document.body.appendChild(t);
   } else {
     const order = [...lib.archetypes].sort((a, b) => b.storeys[1] - a.storeys[1]);
@@ -267,7 +266,7 @@ export async function runGallery(container: HTMLElement, region: string, params:
       l.el.style.display = on ? 'block' : 'none';
       if (on) l.el.style.left = `${((v.x + 1) / 2) * w}px`, l.el.style.top = `${((1 - v.y) / 2) * h}px`;
     }
-    if (++frames === 40) {
+    if (ready && ++frames === 40) {
       window.__shotReady = { name: `gallery-${region}-${view}`, frameMs: (performance.now() - t0) / 40, drawCalls: renderer.info.render.calls, triangles: stats.triangles, quality: q.name };
     }
     requestAnimationFrame(tick);
