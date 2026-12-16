@@ -10,9 +10,11 @@ export interface Prefs {
   invertLookY: boolean;
   /** Small chart in the corner while sailing. */
   minimap: boolean;
+  /** Real trade winds (tacking, gusts). Off: a steady breeze from astern, trees and flags still. */
+  wind: boolean;
 }
 
-export const DEFAULTS: Prefs = { invertLookX: false, invertLookY: false, minimap: false };
+export const DEFAULTS: Prefs = { invertLookX: false, invertLookY: false, minimap: false, wind: true };
 
 const STORAGE_KEY = 'pacific-passage:settings:v1';
 

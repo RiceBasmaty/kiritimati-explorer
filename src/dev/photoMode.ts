@@ -115,6 +115,22 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
     hud: false,
   },
   {
+    name: 'kirribilli-streets',
+    description: 'Low over Kirribilli: houses, flats and the Bridge (building kit close up)',
+    boat: { at: geo(151.2150, -33.8530), headingDeg: 300, sail: 0.6 },
+    simulate: 3,
+    camera: { kind: 'fixed', position: geo(151.2195, -33.8505, 45), target: geo(151.2125, -33.8478, 5), fov: 50 },
+    hud: false,
+  },
+  {
+    name: 'rocks-cbd-close',
+    description: 'From Sydney Cove: The Rocks and the CBD towers (building kit close up)',
+    boat: { at: geo(151.2085, -33.8545), headingDeg: 200, sail: 0.6 },
+    simulate: 3,
+    camera: { kind: 'fixed', position: geo(151.2125, -33.8556, 22), target: geo(151.2075, -33.8635, 35), fov: 55 },
+    hud: false,
+  },
+  {
     name: 'heads-exit',
     description: 'Sailing out through North and South Head into the Pacific',
     boat: { at: geo(151.2905, -33.8290), headingDeg: 40, sail: 1 },

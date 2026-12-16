@@ -83,6 +83,9 @@ src/
     library.ts         Archetype contract and per-region registry
     au.ts              Sydney library: 12 generic archetypes (terraces … CBD towers)
     landmarks/         Hero landmarks at real size: GLB from tools/blender/ via loader.ts (shared stylised material)
+    kitLayout.ts       OSM footprints → building-kit layout lines at real size (fit rectangle, pick type, floors, stretch)
+    kitRuntime.ts      Kit loading with byte progress, KitCity (one instanced city per place), per-frame LOD with a proxy camera
+  vendor/sydney/       The supplied Sydney building kit, unchanged (sydney-kit.js + KIT-README.md); models in public/kits/au/
   dev/
     photoMode.ts       ?shot=<preset> camera presets for screenshots
     gallery.ts         ?gallery=<region>[&view=opera]: review page for a library and its landmarks

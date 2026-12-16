@@ -13,6 +13,7 @@ import { Lighting } from '../render/Lighting';
 import { PostFX } from '../render/PostFX';
 import { DetailCuller } from '../render/DetailCuller';
 import { globalUniforms } from '../style/materials';
+import { kitUniforms, updateKits } from '../buildings/kitRuntime';
 import { AFTERNOON, type TimeOfDay } from '../style/timeOfDay';
 import { DebugPanel } from '../ui/DebugPanel';
 import { Hud } from '../ui/Hud';
@@ -270,12 +271,18 @@ export class Game {
   private fixedUpdate(dt: number): void {
     this.time += dt;
     const s = this.boat.state;
-    this.wind.sample(this.time, s.x, s.z, this.windSample);
+    this.sampleWind(s.x, s.z, s.heading);
     if (this.states.state !== 'SAILING') return;
     const input = this.scriptedInput ?? (this.started ? { steer: this.input.axis('steer'), sail: this.input.axis('sail') } : { steer: 0, sail: 0 });
     this.lapse = this.timeLapse?.at(s.x, s.z) ?? 1;
     const impact = this.boat.fixedUpdate(dt, input, this.windSample, this.colliders, this.lapse);
     if (impact > 1.5) this.events.emit('boat:collided', { speed: impact });
+  }
+
+  /** The wind at the boat, or the steady calm breeze when the player turned the wind off. */
+  private sampleWind(x: number, z: number, heading: number): void {
+    if (settings.get('wind')) this.wind.sample(this.time, x, z, this.windSample);
+    else Wind.calm(heading, this.windSample);
   }
 
   /** Run the simulation (and wake) forward without rendering: used by photo mode. */
@@ -285,7 +292,7 @@ export class Game {
     for (let t = 0; t < seconds; t += dt) {
       this.time += dt;
       const s = this.boat.state;
-      this.wind.sample(this.time, s.x, s.z, this.windSample);
+      this.sampleWind(s.x, s.z, s.heading);
       this.lapse = this.timeLapse?.at(s.x, s.z) ?? 1;
       this.boat.fixedUpdate(dt, input, this.windSample, this.colliders, this.lapse);
       this.recentre(s.x, s.z);
@@ -308,7 +315,8 @@ export class Game {
 
     globalUniforms.uTime.value = this.time;
     globalUniforms.uWind.value.set(this.windSample.dirX, this.windSample.dirZ);
-    globalUniforms.uWindStrength.value = this.windSample.strength;
+    // Wind off: trees, grass and flags stand almost still.
+    globalUniforms.uWindStrength.value = settings.get('wind') ? this.windSample.strength : 0.08;
 
     const heightAt = (x: number, z: number): number => this.ocean.heightAt(x, z, this.time);
     const pos = this.boat.renderPosition;
@@ -336,6 +344,9 @@ export class Game {
     const cam = this.chase.camera;
     this.sky.update(cam, dt, this.windSample.dirX, this.windSample.dirZ, this.windSample.strength);
     this.islands.update(dt, this.time, pos.x, pos.z);
+    // Building kits pick their level of detail from the camera (world frame, before the origin shift).
+    kitUniforms.sunDir.value.copy(this.sky.sunDir);
+    updateKits(cam);
     this.birds.update(dt, pos.x, pos.z, this.islands.loadedCentres());
     this.trackPlaces(pos.x, pos.z);
 

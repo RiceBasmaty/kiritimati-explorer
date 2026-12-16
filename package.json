@@ -20,7 +20,8 @@
     "geocheck": "node scripts/geocheck.mjs",
     "geo:build": "cd tools/geo && .venv/bin/python build.py",
     "geo:layout": "cd tools/geo && .venv/bin/python layout.py",
-    "models": "tools/blender/.venv/bin/python tools/blender/opera_house.py && gltf-transform quantize tools/blender/out/opera-house.raw.glb public/models/au/opera-house.glb --quantize-position 14 --quantize-normal 8 --quantize-color 8"
+    "models": "tools/blender/.venv/bin/python tools/blender/opera_house.py && gltf-transform quantize tools/blender/out/opera-house.raw.glb public/models/au/opera-house.glb --quantize-position 14 --quantize-normal 8 --quantize-color 8",
+    "perf": "node scripts/perf.mjs"
   },
   "dependencies": {
     "postprocessing": "^6.39.6",

@@ -15,6 +15,9 @@ import * as THREE from 'three';
 import { DEG, seededRandom } from '../core/math';
 import { Batch } from '../kit/batch';
 import { buildOperaHouse } from '../buildings/landmarks/operaHouse';
+import { KitCity, loadKitOperaHouse, loadSydneyKit } from '../buildings/kitRuntime';
+import { showLoadingProgress } from '../ui/loadingProgress';
+import type { SydneyKit } from '../vendor/sydney/sydney-kit';
 import { addFlag, addRock } from '../kit/props';
 import { shade } from '../style/palette';
 import { circleCollider } from '../world/colliders';
@@ -50,20 +53,33 @@ const HEIGHTS = {
   hornby: 9, // VERIFY: Hornby Lighthouse tower height
 } as const;
 
+/** Phones and small screens get shorter kit detail distances. */
+const MOBILE = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600);
+
 export const build: IslandBuilder = async (ctx) => {
-  const data = await PlaceData.load('au');
-  return buildRealIsland(ctx, data, { decorate: decorateSydney });
+  // The Sydney building kit (src/vendor/sydney) draws the city and the three big landmarks.
+  // If it cannot load, the generic extruded city and the hand-built landmarks stand in.
+  const [data, kit] = await Promise.all([
+    PlaceData.load('au'),
+    loadSydneyKit(showLoadingProgress).catch((e: unknown) => {
+      console.warn('[au] building kit unavailable: generic city', e);
+      return null;
+    }),
+  ]);
+  const opera = kit ? await loadKitOperaHouse().catch(() => null) : null;
+  const city = kit ? new KitCity(kit, { height: (x, z) => data.height(x, z), mobile: MOBILE }) : null;
+  return buildRealIsland(ctx, data, { decorate: (d, root, c) => decorateSydney(d, root, c, kit, opera), ...(city ? { city } : {}) });
 };
 
-function decorateSydney(data: PlaceData, root: THREE.Group, ctx: IslandBuildContext): Decoration {
+function decorateSydney(data: PlaceData, root: THREE.Group, ctx: IslandBuildContext, kit: SydneyKit | null, kitOpera: THREE.Group | null): Decoration {
   const at = (s: { lon: number; lat: number }): [number, number] => data.local(s.lon, s.lat);
   const scaleAt = (s: { lon: number; lat: number }): number => data.scaleAt(...at(s));
   const ground = (x: number, z: number): number => Math.max(0.2, data.height(x, z));
 
-  root.add(operaHouse(at(SITES.opera), scaleAt(SITES.opera), ground));
-  root.add(harbourBridge(at(SITES.bridge), scaleAt(SITES.bridge)));
+  root.add(kitOpera ? kitOperaHouse(kitOpera, at(SITES.opera), scaleAt(SITES.opera)) : operaHouse(at(SITES.opera), scaleAt(SITES.opera), ground));
+  root.add(kit ? kitBridge(kit, at(SITES.bridge), scaleAt(SITES.bridge)) : harbourBridge(at(SITES.bridge), scaleAt(SITES.bridge)));
   root.add(customsHouse(at(SITES.customs), scaleAt(SITES.customs), ground));
-  root.add(sydneyTower(at(SITES.sydneyTower), scaleAt(SITES.sydneyTower), ground));
+  root.add(kit ? kitSydneyTower(kit, at(SITES.sydneyTower), scaleAt(SITES.sydneyTower), ground) : sydneyTower(at(SITES.sydneyTower), scaleAt(SITES.sydneyTower), ground));
   root.add(fortDenison(at(SITES.denison), scaleAt(SITES.denison)));
   root.add(lunaParkGate(at(SITES.lunaPark), scaleAt(SITES.lunaPark), ground));
   root.add(hornbyLight(at(SITES.hornby), scaleAt(SITES.hornby), ground));
@@ -121,6 +137,54 @@ function operaHouse(pos: [number, number], s: number, ground: (x: number, z: num
   g.name = 'opera-house';
   g.add(group);
   return place(g, pos, ground(pos[0], pos[1]) - 0.3, SITES.opera.bearing, s);
+}
+
+// ---------------------------------------------------------------------------
+// Kit landmarks (Sydney building kit), scaled from kit units to real metres
+// ---------------------------------------------------------------------------
+
+/** Kit models stand on kit water at y = −0.35 with +Z to the north. */
+const KIT_WATER = -0.35;
+
+/** Opera House: the kit's quay is 14.3 × 20 kit units; the real podium and broadwalk about 125 × 183 m. */
+const KIT_OPERA = { scale: 9, stretch: 1.12 }; // shells ≈ 68 m over the water. VERIFY against the 67 m height
+/** Harbour Bridge: kit pylons stand 43.4 units apart, the real ones 503 m. */
+const KIT_BRIDGE = { scale: SITES.bridge.pylonSpanM / 43.4, stretch: 1.06 }; // deck underside ≈ 49 m
+/** Sydney Tower: 21.8 kit units tall, 309 m real. */
+const KIT_TOWER = { scale: HEIGHTS.sydneyTower / 21.8 };
+
+function keepShared(o: THREE.Object3D): THREE.Object3D {
+  // Island disposal frees geometry; kit parts are shared by every copy.
+  o.traverse((m) => {
+    if (m instanceof THREE.Mesh) m.userData['sharedGeometry'] = true;
+  });
+  return o;
+}
+
+function kitOperaHouse(model: THREE.Group, pos: [number, number], s: number): THREE.Object3D {
+  model.rotation.y = Math.PI; // kit north (+Z) → local north (−Z)
+  model.scale.set(KIT_OPERA.scale, KIT_OPERA.scale * KIT_OPERA.stretch, KIT_OPERA.scale);
+  model.position.y = -KIT_WATER * KIT_OPERA.scale * KIT_OPERA.stretch;
+  const g = new THREE.Group();
+  g.name = 'opera-house';
+  g.add(model);
+  return place(g, pos, 0, SITES.opera.bearing, s);
+}
+
+function kitBridge(kit: SydneyKit, pos: [number, number], s: number): THREE.Object3D {
+  const body = keepShared(kit.build([{ type: 'bridge', at: [0, 0, 0], turn: 0, palette: 'steel', scale: KIT_BRIDGE.scale, stretch: KIT_BRIDGE.stretch }]));
+  body.rotation.y = Math.PI / 2; // kit deck runs along +X (to the north) → local −Z
+  body.position.y = (-0.4 - KIT_WATER) * KIT_BRIDGE.scale;
+  const g = new THREE.Group();
+  g.name = 'harbour-bridge';
+  g.add(body);
+  return place(g, pos, 0, SITES.bridge.bearing, s);
+}
+
+function kitSydneyTower(kit: SydneyKit, pos: [number, number], s: number, ground: (x: number, z: number) => number): THREE.Object3D {
+  const g = keepShared(kit.build([{ type: 'skytower', at: [0, 0, 0], turn: 180, palette: 'gold', scale: KIT_TOWER.scale }]));
+  g.name = 'sydney-tower';
+  return place(g, pos, ground(pos[0], pos[1]), 0, s);
 }
 
 // ---------------------------------------------------------------------------

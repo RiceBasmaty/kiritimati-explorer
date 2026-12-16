@@ -68,4 +68,20 @@ export class Wind {
     out.dirZ = Math.cos(from);
     return out;
   }
+
+  /**
+   * Wind turned off (player setting): a steady breeze that always comes over
+   * the stern quarter, so the boat sails at full speed wherever it is steered:
+   * no tacking, no being stuck head to wind, no gusts.
+   */
+  static calm(heading: number, out: WindSample): WindSample {
+    out.from = heading + CALM_ANGLE;
+    out.strength = 1;
+    out.dirX = -Math.sin(out.from);
+    out.dirZ = Math.cos(out.from);
+    return out;
+  }
 }
+
+/** True wind angle of the calm breeze: a broad reach, the polar's best point of sail. */
+const CALM_ANGLE = 110 * DEG;

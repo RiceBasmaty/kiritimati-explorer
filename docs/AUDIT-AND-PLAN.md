@@ -250,3 +250,101 @@ biggest (≈ 4–6 weeks together); each extra island pack is ≈ 1–2 weeks.
 4. Network access for the pipeline: OSM extracts (`download.geofabrik.de`)
    or Overpass would need allowing in the cloud environment; Overture (S3)
    already works.
+
+## 6. Expanded world (agreed December 2026)
+
+### 6.1 Region
+
+From **Uluru to Kiritimati and Antarctica, possibly Easter Island**:
+- eastern Australia (Queensland, New South Wales, Victoria, Tasmania), Lord Howe and Norfolk Islands;
+- New Zealand, with its sub-Antarctic islands and Macquarie Island;
+- Melanesia (eastern Papua New Guinea, Solomon Islands, Vanuatu, New Caledonia, Fiji);
+- Polynesia (Tonga, Samoa, Niue, Wallis and Futuna, Tokelau, Tuvalu, Cook Islands);
+- Micronesia (Nauru, all of Kiribati);
+- the Antarctic coast from Adélie Land to the Ross Sea.
+
+Uluru sits about 1,000 km inland: a 4x4 trip, shown respectfully (no climbing).
+Tahiti is on the eastern edge: in or out to be decided.
+
+### 6.2 Scale: true space, compressed time
+
+- **Space is 1:1 everywhere.** Objects, terrain, reefs, coastlines *and the
+  distances between them* are real. The boat is never bigger than the Opera
+  House, and the chart is a true map.
+- **Travel time is compressed**, not distance. The time-lapse multiplier
+  (`world/timeLapse.ts`) drops to 1× near anything interesting and rises over
+  empty stretches. A voyage clock and the time of day advance with it ("Day 4
+  at sea"). On land the cap is gentler (5–20× on highways and flat outback)
+  because the ground is close.
+- The current ocean warp (squeezing the sea between island groups along one
+  route) is retired. Squeezing space cannot work for a whole region:
+  archipelagos would overlap and the map would be distorted.
+- Long distances need the Earth's curve: a local tangent projection that
+  re-centres with the floating origin.
+
+Target play times (tuning targets):
+
+| Trip | Real | Boat | Jet |
+|---|---|---|---|
+| Sydney → Auckland | ≈ 2,150 km | 8–10 min | < 1 min |
+| Sydney → Fiji | ≈ 3,200 km | 10–12 min | ≈ 1 min |
+| Fiji → Kiritimati | ≈ 3,700 km | 10–12 min | ≈ 1–2 min |
+| Sydney/Hobart → Ross Sea | ≈ 3,500–4,500 km | ≈ 15 min | ≈ 2 min |
+| Sydney → Easter Island | ≈ 11,500 km | 35–40 min | 3–5 min |
+| Coast → Uluru (4x4) | > 1,000 km | – | ≈ 10 min by 4x4 |
+| New Zealand end to end (4x4) | ≈ 1,600 km | – | 20–25 min on highways |
+
+Rule: never more than ≈ 90 s without something happening.
+
+### 6.3 Vehicles
+
+Every vehicle shares the same 1:1 world and the time-lapse; each has its own
+cap so trips feel right:
+- **Boat** (current).
+- **4x4**, Over the Hill style: off-road physics on the height field,
+  finer ground near the vehicle. New Zealand first, then the Australian
+  outback and Uluru.
+- **Jet** for long hops (Sydney → Easter Island in 3–5 min). Later
+  possibly a light plane or seaplane for island hopping.
+
+### 6.4 Building kits
+
+Each kit is a parts library like the Sydney kit (`src/vendor/sydney`):
+building types, palettes, and the area's landmarks at real size. Map
+footprints become kit buildings through a classifier (`buildings/kitLayout.ts`).
+
+| # | Kit | Covers | Typical buildings | Landmarks (examples) |
+|---|---|---|---|---|
+| 1 | Sydney / NSW metro (**have**) | Sydney, Newcastle, Wollongong | terraces, flats, towers, wharves, pubs | Opera House, Harbour Bridge, Sydney Tower |
+| 2 | Queensland and the coast | Brisbane, Gold Coast, Cairns | stilt houses with verandahs, beach shacks, surf clubs, high-rises, sugar mills | Q1, Story Bridge |
+| 3 | Melbourne / Victoria | Melbourne, Geelong, Great Ocean Road | bluestone terraces, laneways, Victorian villas, trams | Flinders Street Station |
+| 4 | Colonial heritage | Tasmania, Norfolk Island, Lord Howe Island | sandstone Georgian buildings, convict ruins, cottages | Port Arthur, Kingston |
+| 5 | Outback and rural Australia | inland, Uluru trip | homesteads, iron sheds, roadhouses, tanks, windmills | Uluru cultural centre |
+| 6 | New Zealand towns | Auckland, Wellington, Christchurch | timber villas, bungalows, state houses, wooden churches | Sky Tower, the Beehive |
+| 7 | New Zealand back country | the 4x4 world | farmhouses, woolsheds, huts, bridges, petrol stations | swing bridges, alpine huts |
+| 8 | Māori (with guidance) | marae across NZ | meeting houses, storehouses, carved gateways | Waitangi Treaty Grounds |
+| 9 | Melanesia | Papua New Guinea, Solomons, Vanuatu | stilt and leaf houses, meeting houses, markets | Tjibaou Cultural Centre |
+| 10 | New Caledonia and Fiji towns | Nouméa, Suva, Levuka | French and tropical colonial buildings, Kanak houses, bure | Levuka |
+| 11 | Polynesia | Tonga, Samoa, Niue, Cook Islands, Tuvalu, Tokelau, Wallis and Futuna | fale, large churches | Royal Palace (Nukuʻalofa), Mulivai Cathedral |
+| 12 | Micronesian atolls | Kiribati, Nauru, Kiritimati | meeting houses, raised platforms, WWII relics, phosphate works | Betio guns |
+| 13 | Pacific utilities (shared by 9–12) | every island | wharves, airstrips, stores, schools, tanks, solar, containers | – |
+| 14 | Antarctic and sub-Antarctic | Antarctica, Macquarie Island | research stations, fuel tanks, radomes, field huts | Scott Base, McMurdo, Mawson's Huts |
+
+Shared non-building kits: **vessels** (ferries, fishing boats, cargo ships,
+outrigger and voyaging canoes) and **street life** (cars, utes, buses,
+people). **Nature kits** for driving and coasts: eucalypt bush, outback,
+tropical rainforest, coral atoll, NZ native bush, tussock and alpine,
+farmland, volcanic, glaciers and fiords, ice and icebergs.
+
+Cautions: sacred places (Māori, Kanak, Melanesian) with community guidance
+or kept generic; no Hobbiton or Lord of the Rings locations; a performance
+budget per kit set from the Sydney measurements.
+
+### 6.5 Order
+
+1. Sydney at real size with the kit (in progress: city, Opera House, Bridge, Sydney Tower).
+2. World data to a CDN; true 1:1 positions everywhere with time-lapse pacing.
+3. The current sailing route with kits 11–13.
+4. New Zealand by 4x4 (driving physics, kits 6–7, nature kits).
+5. Australian coast and outback (kits 2–5), jet travel.
+6. Antarctica (kit 14), Easter Island.

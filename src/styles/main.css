@@ -114,6 +114,31 @@ kbd {
   transition: opacity 0.8s var(--ease-out);
   z-index: 10;
 }
+.boot-splash > span {
+  grid-area: 1 / 1;
+}
+.boot-progress {
+  grid-area: 1 / 1;
+  align-self: end;
+  width: min(320px, 70vw);
+  margin-bottom: 18vh;
+  font: 500 13px var(--font-ui);
+  font-style: normal;
+  text-align: center;
+}
+.boot-progress-fill {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--paper);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.2s linear;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.25);
+}
+.boot-progress-label {
+  margin: 8px 0 0;
+  opacity: 0.85;
+}
 body.ready .boot-splash {
   opacity: 0;
   pointer-events: none;

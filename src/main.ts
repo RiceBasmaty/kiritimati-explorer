@@ -39,7 +39,7 @@ async function boot(): Promise<void> {
   }
   const shot = params.get('shot');
   const quality = params.get('quality') as QualityLevel['name'] | null;
-  const game = new Game(container, { debug: params.has('debug'), skipTitle: !!shot, ...(quality ? { quality } : {}) });
+  const game = new Game(container, { debug: params.has('debug') || params.has('perf'), skipTitle: !!shot, ...(quality ? { quality } : {}) });
   if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
   await game.init();
   document.body.classList.add('ready');

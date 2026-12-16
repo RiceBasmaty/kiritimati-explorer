@@ -28,6 +28,7 @@ npm run dev          # http://localhost:5173
 | `npm run typecheck` | `tsc --noEmit` in strict mode                     |
 | `npm run check`     | Type-check and tests together (use before commit) |
 | `npm run shots`     | Render every photo-mode preset (incl. a top-down of each island) to `shots/*.png` |
+| `npm run perf`      | Frame rate, draw calls and triangles at Sydney views, desktop and emulated phone (`shots/perf.json`) |
 | `npm run models`    | Rebuild landmark models in Blender (`tools/blender/`) to `public/models/` |
 | `npm run gallery`   | Screenshot the building gallery (`?gallery=au`, library and Opera House views) to `shots/gallery/` |
 | `npm run geocheck`  | Top-down render of each island with the real OSM coastline overlaid in red → `shots/geocheck/` |
@@ -104,6 +105,15 @@ one time-of-day preset in [`src/style/timeOfDay.ts`](src/style/timeOfDay.ts).
 To restyle the game, change those two files.
 
 ## Building library
+
+Sydney is drawn with the supplied **Sydney building kit** (`src/vendor/sydney/`,
+used unchanged; its models are in `public/kits/au/`). Every OSM footprint is
+turned into kit buildings at real size by `src/buildings/kitLayout.ts`, and the
+kit's Opera House, Harbour Bridge and Sydney Tower stand on their real sites at
+real size. Other places still use the generic extruded city until their kit
+exists (see docs/AUDIT-AND-PLAN.md §6.4). Add `?perf` (or `?debug`) to the URL
+for a panel with frame rate, draw calls and triangles; on a phone, run
+`npm run dev -- --host` and open the printed address on the same Wi-Fi.
 
 Open `http://localhost:5173/?gallery=au` to browse Sydney's generic building
 archetypes on sample lots (click one in the panel to frame it), or

@@ -20,7 +20,7 @@ import { buildGridMeshes, type ColourFn } from '../kit/tileMesh';
 import { stylisedMaterial } from '../style/materials';
 import { color, shade, TOKENS, PALETTE, type Token } from '../style/palette';
 import { polygonCollider, circleCollider, type Collider } from '../world/colliders';
-import { type Level, PlaceData, type TileData } from '../world/placeData';
+import { type BuildingRecord, type Level, PlaceData, type TileData } from '../world/placeData';
 import { LandClass, type Flora } from '../world/worldData';
 import { buildCity } from './buildings';
 import { disposeObject } from './dispose';
@@ -42,6 +42,16 @@ export interface RealIslandOptions {
   decorate?: (data: PlaceData, root: THREE.Group, ctx: IslandBuildContext) => Decoration | Promise<Decoration>;
   /** Buildings within this distance of the anchor are excluded (hero sites drawn by the module). */
   cityExclude?: Array<{ x: number; z: number; r: number }>;
+  /** Draws the buildings of detail tiles instead of the generic extruded city (a region's building kit). */
+  city?: CityProvider;
+}
+
+/** Receives the building footprints of each tile that has detail, and is told when the tile drops it. */
+export interface CityProvider {
+  readonly group: THREE.Object3D;
+  add(key: string, recs: readonly BuildingRecord[]): void;
+  remove(key: string): void;
+  dispose(): void;
 }
 
 /** Streaming radii (metres from the player to a tile's square). */
@@ -142,6 +152,7 @@ export class TileStreamer {
   dirty = false;
   cityExclude: Array<{ x: number; z: number; r: number }> = [];
   extraPlants: Plant[] = [];
+  city: CityProvider | null = null;
 
   constructor(
     readonly data: PlaceData,
@@ -195,6 +206,7 @@ export class TileStreamer {
         b.group.remove(b.detail);
         disposeObject(b.detail);
         b.detail = null;
+        this.city?.remove(key(b.tile.i, b.tile.j));
         this.dirty = true;
       }
     }
@@ -247,7 +259,10 @@ export class TileStreamer {
     plants.push(...mappedTrees(t, this.data.flora, height, this.seed));
     if (plants.length) detail.add(instancePlants(plants, true, 1024));
     const recs = t.buildings();
-    if (recs.length) detail.add(buildCity(recs, { height, exclude: this.cityExclude }).group);
+    if (recs.length) {
+      if (this.city) this.city.add(key(t.i, t.j), recs);
+      else detail.add(buildCity(recs, { height, exclude: this.cityExclude }).group);
+    }
     b.detail = detail;
     b.group.add(detail);
     this.dirty = true;
@@ -257,6 +272,7 @@ export class TileStreamer {
     const b = this.built[level].get(k);
     if (!b) return;
     this.built[level].delete(k);
+    if (level === 'L1' && b.detail) this.city?.remove(k);
     this.group.remove(b.group);
     disposeObject(b.group);
     this.data.dropTile(level, b.tile.i, b.tile.j);
@@ -278,6 +294,7 @@ export class TileStreamer {
 
   dispose(): void {
     this.disposed = true;
+    this.city?.dispose();
     disposeObject(this.group);
   }
 }
@@ -380,6 +397,10 @@ export async function buildRealIsland(ctx: IslandBuildContext, data: PlaceData, 
   const dockXZ = data.header.dock ?? [0, 0];
   const streamer = new TileStreamer(data, seed, { x: dockXZ[0], z: dockXZ[1], r: 1500 });
   streamer.cityExclude = opts.cityExclude ?? [];
+  if (opts.city) {
+    streamer.city = opts.city;
+    streamer.group.add(opts.city.group);
+  }
   root.add(streamer.group);
   // The port's tiles first, so the dock, spawn and hero modules see fine heights.
   await Promise.all([streamer.preload('L1', dockXZ[0], dockXZ[1], 1200), streamer.preload('L0', dockXZ[0], dockXZ[1], 600)]);
