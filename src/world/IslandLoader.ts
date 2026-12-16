@@ -157,6 +157,28 @@ export class IslandLoader {
     return h;
   }
 
+  /** Ground-vehicle obstacles of every loaded place near a world position. */
+  obstaclesNear(x: number, z: number, r: number): Collider[] {
+    const out: Collider[] = [];
+    for (const s of this.slots.values()) if (s.status === 'loaded') s.instance.obstaclesNear?.(x, z, r, out);
+    return out;
+  }
+
+  /** True on a mapped road of any loaded place. */
+  onRoad(x: number, z: number): boolean {
+    for (const s of this.slots.values()) if (s.status === 'loaded' && s.instance.onRoad?.(x, z)) return true;
+    return false;
+  }
+
+  roadDirection(x: number, z: number): number | null {
+    for (const s of this.slots.values()) {
+      if (s.status !== 'loaded') continue;
+      const d = s.instance.roadDirection?.(x, z);
+      if (d !== undefined && d !== null) return d;
+    }
+    return null;
+  }
+
   /** World centres of loaded islands (for birds and other ambient life). */
   loadedCentres(): Array<{ x: number; z: number }> {
     return this.places.filter((p) => this.slots.get(p.id)?.status === 'loaded').map((p) => ({ x: p.pos[0], z: p.pos[1] }));

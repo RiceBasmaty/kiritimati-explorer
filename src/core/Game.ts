@@ -6,8 +6,10 @@
 import * as THREE from 'three';
 import { Boat } from '../boat/Boat';
 import { type BoatInput, pointOfSail, sailEfficiency, trueWindAngle } from '../boat/BoatPhysics';
-import { ChaseCamera } from '../camera/ChaseCamera';
-import { BOAT, SIM, WORLD } from '../config';
+import { BOAT_CAMERA, CAR_CAMERA, ChaseCamera } from '../camera/ChaseCamera';
+import { Car } from '../car/Car';
+import { type CarInput, type CarWorld, isLand } from '../car/CarPhysics';
+import { BOAT, CAR, SIM, WORLD } from '../config';
 import { PLACES, type Place, unverifiedFacts } from '../data/places';
 import { Lighting } from '../render/Lighting';
 import { PostFX } from '../render/PostFX';
@@ -27,7 +29,7 @@ import { Warp } from '../geo/warp';
 import { inflate } from '../world/placeData';
 import { ShoreField, TimeLapse } from '../world/timeLapse';
 import { type Backdrop, loadBackdrop } from '../world/Backdrop';
-import type { Collider } from '../world/colliders';
+import { type Collider, resolveCircleAgainst } from '../world/colliders';
 import { bearingDistance, Chart, type ChartFrame, ChartRenderer, Minimap } from '../ui/Chart';
 import { settings } from './Settings';
 import { SeabedMap } from '../world/SeabedMap';
@@ -43,6 +45,13 @@ import { StateMachine } from './StateMachine';
 
 /** Landfall: within this distance of a place's port anchor (metres). */
 const ARRIVAL_RADIUS = 3000;
+/** Going ashore: the car is put on land within this distance of the boat (metres). */
+const ASHORE_RANGE = 150;
+/** Back aboard: within this distance the car drives onto the boat; further, the boat comes to the nearest water. */
+const BOARD_RANGE = 60;
+const CALL_BOAT_RANGE = 200;
+
+export type Vehicle = 'boat' | 'car';
 
 export interface GameOptions {
   debug?: boolean;
@@ -73,6 +82,20 @@ export class Game {
   readonly ocean: Ocean;
   readonly wind = new Wind();
   readonly boat: Boat;
+  /** The 4x4, parked out of sight until the player goes ashore. */
+  readonly car = new Car();
+  /** What the player controls. The other vehicle waits where it was left. */
+  vehicle: Vehicle = 'boat';
+  /** When set, replaces player driving input (photo mode). */
+  scriptedDrive: CarInput | null = null;
+  private hintTimer = 0;
+  private hintCooldown = 0;
+  /** What the 4x4 drives on: loaded terrain, roads and building footprints. */
+  private readonly carWorld: CarWorld = {
+    height: (x, z) => this.islands.groundAt(x, z),
+    surface: (x, z) => (this.islands.onRoad(x, z) ? 1 : CAR.OFFROAD),
+    obstacles: (x, z, r) => this.islands.obstaclesNear(x, z, r),
+  };
   readonly birds = new Birds();
   readonly chase: ChaseCamera;
   private chartData: ChartData | null = null;
@@ -143,6 +166,7 @@ export class Game {
 
     this.boat = new Boat();
     this.boat.addTo(this.scene);
+    this.car.addTo(this.scene);
 
     this.chase = new ChaseCamera(this.renderer.domElement);
     this.post = new PostFX(this.renderer, this.scene, this.chase.camera, q);
@@ -230,7 +254,7 @@ export class Game {
     this.hud.setVisible(true);
     if (!withHint) return;
     const start = PLACES[0]!;
-    this.hud.showToast(`<strong>${start.port}</strong> · ${start.name}<br><span>Hold <kbd>W</kbd> to raise the sail</span>`, 6);
+    this.hud.showToast(`<strong>${start.port}</strong> · ${start.name}<br><span>Hold <kbd>W</kbd> to raise the sail · <kbd>E</kbd> near the shore to drive</span>`, 7);
   }
 
   setHudVisible(v: boolean): void {
@@ -273,6 +297,14 @@ export class Game {
     const s = this.boat.state;
     this.sampleWind(s.x, s.z, s.heading);
     if (this.states.state !== 'SAILING') return;
+    if (this.vehicle === 'car') {
+      const drive = this.scriptedDrive ?? (this.started ? { steer: this.input.axis('steer'), throttle: this.input.axis('sail'), handbrake: this.input.isDown('handbrake') } : { steer: 0, throttle: 0 });
+      const hit = this.car.fixedUpdate(dt, drive, this.carWorld);
+      if (hit > 3) this.events.emit('boat:collided', { speed: hit });
+      // The boat waits at anchor: sail furled, drifting to a stop.
+      this.boat.fixedUpdate(dt, { steer: 0, sail: -1 }, this.windSample, this.colliders, 1);
+      return;
+    }
     const input = this.scriptedInput ?? (this.started ? { steer: this.input.axis('steer'), sail: this.input.axis('sail') } : { steer: 0, sail: 0 });
     this.lapse = this.timeLapse?.at(s.x, s.z) ?? 1;
     const impact = this.boat.fixedUpdate(dt, input, this.windSample, this.colliders, this.lapse);
@@ -312,6 +344,7 @@ export class Game {
     if (this.input.pressed('debug')) this.debug.toggle();
     if (this.input.pressed('zoomIn')) this.chase.zoom(-1);
     if (this.input.pressed('zoomOut')) this.chase.zoom(1);
+    if (this.started && this.input.pressed('interact')) this.switchVehicle();
 
     globalUniforms.uTime.value = this.time;
     globalUniforms.uWind.value.set(this.windSample.dirX, this.windSample.dirZ);
@@ -319,7 +352,8 @@ export class Game {
     globalUniforms.uWindStrength.value = settings.get('wind') ? this.windSample.strength : 0.08;
 
     const heightAt = (x: number, z: number): number => this.ocean.heightAt(x, z, this.time);
-    const pos = this.boat.renderPosition;
+    const driving = this.vehicle === 'car';
+    const pos = driving ? this.car.renderPosition : this.boat.renderPosition;
 
     let sheltered = 0;
     for (const r of this.islands.sheltered) {
@@ -340,7 +374,15 @@ export class Game {
     this.ocean.update(this.time, pos.x, pos.z, this.origin.x, this.origin.z);
 
     this.boat.render(alpha, dt, this.windSample, heightAt);
-    this.chase.update(dt, pos, this.boat.renderHeading, this.boat.state.vx, this.boat.state.vz, this.boat.roll, heightAt);
+    if (driving) {
+      const ground = (x: number, z: number): number => this.islands.groundAt(x, z) ?? 0;
+      this.car.render(alpha, dt, ground);
+      // Keep the camera above both the water and the ground.
+      const floor = (x: number, z: number): number => Math.max(heightAt(x, z), this.islands.groundAt(x, z) ?? -1e9);
+      this.chase.update(dt, pos, this.car.renderHeading, this.car.state.vx, this.car.state.vz, this.car.roll * 0.5, floor);
+    } else {
+      this.chase.update(dt, pos, this.boat.renderHeading, this.boat.state.vx, this.boat.state.vz, this.boat.roll, heightAt);
+    }
     const cam = this.chase.camera;
     this.sky.update(cam, dt, this.windSample.dirX, this.windSample.dirZ, this.windSample.strength);
     this.islands.update(dt, this.time, pos.x, pos.z);
@@ -376,6 +418,7 @@ export class Game {
     if (this.started) {
       this.recordTrail(pos.x, pos.z);
       this.updateHud(dt);
+      this.updateShoreHint(dt);
       if (this.chart) {
         if (this.input.pressed('map')) this.chart.toggle();
         const frame = this.chart.isOpen || this.minimap ? this.chartFrame() : null;
@@ -387,6 +430,151 @@ export class Game {
     }
     this.updateDebug(dt);
     this.input.endFrame();
+  }
+
+  // --- Boat ↔ 4x4 ----------------------------------------------------------
+
+  /** E: go ashore in the 4x4, or back aboard (the boat comes to the nearest water if it is far). */
+  switchVehicle(): void {
+    if (this.vehicle === 'boat') {
+      const s = this.boat.state;
+      const spot = this.findLanding(s.x, s.z, ASHORE_RANGE);
+      if (!spot) {
+        this.hud.showToast('Sail closer to the shore to go ashore', 3);
+        return;
+      }
+      this.driveAt(spot.x, spot.z, spot.heading);
+      this.hud.showToast('<strong>Ashore</strong><br><span><kbd>W</kbd>/<kbd>S</kbd> drive · <kbd>A</kbd>/<kbd>D</kbd> steer · <kbd>Space</kbd> handbrake · <kbd>E</kbd> back to the boat</span>', 6);
+      return;
+    }
+    const c = this.car.state;
+    const b = this.boat.state;
+    if (Math.hypot(b.x - c.x, b.z - c.z) > BOARD_RANGE) {
+      const spot = this.findMooring(c.x, c.z, CALL_BOAT_RANGE);
+      if (!spot) {
+        this.hud.showToast("Drive to the water's edge to call the boat", 3);
+        return;
+      }
+      this.boat.place(spot.x, spot.z, spot.heading);
+    }
+    this.board();
+  }
+
+  /** Photo mode and tests: park the 4x4 at the nearest free spot to x/z and drive it. False if none. */
+  parkCar(x: number, z: number, heading: number): boolean {
+    const spot = this.findLanding(x, z, 150);
+    if (!spot) return false;
+    this.driveAt(spot.x, spot.z, heading);
+    this.chase.snap();
+    return true;
+  }
+
+  /** Put the player in the 4x4 at x/z (world metres). */
+  driveAt(x: number, z: number, heading: number): void {
+    this.car.place(x, z, heading);
+    this.car.model.visible = true;
+    this.vehicle = 'car';
+    this.boat.state.sail = 0;
+    this.chase.setProfile(CAR_CAMERA, heading);
+    this.hintCooldown = 30;
+  }
+
+  private board(): void {
+    this.car.model.visible = false;
+    this.vehicle = 'boat';
+    this.chase.setProfile(BOAT_CAMERA, this.boat.state.heading);
+    this.hud.showToast('Back aboard · <kbd>W</kbd> to raise the sail', 3);
+    this.hintCooldown = 30;
+  }
+
+  /** Is x/z a place the car can stand: dry, fairly level, clear of buildings and of the water's edge? */
+  private canPark(x: number, z: number): boolean {
+    const h = this.islands.groundAt(x, z);
+    if (h === undefined || h < CAR.SHORE + 0.3) return false;
+    for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]] as const) {
+      const n = this.islands.groundAt(x + dx, z + dz);
+      if (n === undefined || !isLand(this.carWorld, x + dx, z + dz) || Math.abs(n - h) > 1.6) return false;
+    }
+    for (const c of this.islands.obstaclesNear(x, z, CAR.RADIUS + 1)) if (resolveCircleAgainst(c, x, z, CAR.RADIUS + 0.5)) return false;
+    return true;
+  }
+
+  /** Nearest parking spot on land around x/z, preferring a road a little further over open ground. */
+  private findLanding(x: number, z: number, range: number): { x: number; z: number; heading: number } | null {
+    let first: { x: number; z: number; r: number; heading: number } | null = null;
+    for (let r = 4; r <= range; r += 4) {
+      if (first && r > first.r + 40) break;
+      const n = Math.max(12, Math.round(r / 3));
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2;
+        const px = x + Math.sin(a) * r;
+        const pz = z - Math.cos(a) * r;
+        if (!this.canPark(px, pz)) continue;
+        // Along the road (either way) or facing inland, whichever has open ground ahead.
+        const away = Math.atan2(px - x, -(pz - z));
+        const road = this.islands.roadDirection(px, pz);
+        const options = road === null ? [away, away + Math.PI / 2, away - Math.PI / 2] : [road, road + Math.PI];
+        if (road !== null && Math.cos(road - away) < 0) options.reverse();
+        const heading = options.find((h) => this.clearAhead(px, pz, h, 14));
+        if (heading === undefined) continue;
+        if (road !== null) return { x: px, z: pz, heading };
+        first ??= { x: px, z: pz, r, heading };
+      }
+    }
+    return first;
+  }
+
+  /** Can the car drive `dist` metres straight ahead from x/z without hitting water or a building? */
+  private clearAhead(x: number, z: number, heading: number, dist: number): boolean {
+    const fx = Math.sin(heading);
+    const fz = -Math.cos(heading);
+    for (let d = 2; d <= dist; d += 2) {
+      const px = x + fx * d;
+      const pz = z + fz * d;
+      if (!isLand(this.carWorld, px, pz)) return false;
+      for (const c of this.islands.obstaclesNear(px, pz, CAR.RADIUS + 1)) if (resolveCircleAgainst(c, px, pz, CAR.RADIUS)) return false;
+    }
+    return true;
+  }
+
+  /** Nearest open water around x/z deep enough for the boat and clear of the coast. */
+  private findMooring(x: number, z: number, range: number): { x: number; z: number; heading: number } | null {
+    for (let r = 8; r <= range; r += 6) {
+      const n = Math.max(12, Math.round(r / 3));
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2;
+        const px = x + Math.sin(a) * r;
+        const pz = z - Math.cos(a) * r;
+        const h = this.islands.groundAt(px, pz);
+        if (h !== undefined && h > -1.5) continue;
+        if (this.colliders.some((c) => resolveCircleAgainst(c, px, pz, BOAT.RADIUS + 2))) continue;
+        // Bow out to sea.
+        return { x: px, z: pz, heading: Math.atan2(px - x, -(pz - z)) };
+      }
+    }
+    return null;
+  }
+
+  /** A gentle prompt when going ashore or back aboard is possible. */
+  private updateShoreHint(dt: number): void {
+    this.hintCooldown -= dt;
+    this.hintTimer -= dt;
+    if (this.hintTimer > 0 || this.hintCooldown > 0) return;
+    this.hintTimer = 0.6;
+    if (this.vehicle === 'boat') {
+      const s = this.boat.state;
+      if (Math.hypot(s.vx, s.vz) < 6 && this.findLanding(s.x, s.z, 50)) {
+        this.hud.showToast('Press <kbd>E</kbd> to go ashore in the 4x4', 4);
+        this.hintCooldown = 45;
+      }
+    } else {
+      const c = this.car.state;
+      const b = this.boat.state;
+      if (Math.hypot(b.x - c.x, b.z - c.z) < BOARD_RANGE && this.car.speed < 3) {
+        this.hud.showToast('Press <kbd>E</kbd> to board the boat', 4);
+        this.hintCooldown = 45;
+      }
+    }
   }
 
   /** Move the render origin when the boat is far from it (snapped, so it changes rarely). */
@@ -436,7 +624,7 @@ export class Game {
   }
 
   private chartFrame(): ChartFrame {
-    const s = this.boat.state;
+    const s = this.vehicle === 'car' ? this.car.state : this.boat.state;
     return {
       boat: { x: s.x, z: s.z, heading: s.heading },
       wind: { from: this.windSample.from, strength: this.windSample.strength },
@@ -493,7 +681,7 @@ export class Game {
   }
 
   private updateHud(dt: number): void {
-    const s = this.boat.state;
+    const s = this.vehicle === 'car' ? this.car.state : this.boat.state;
     const twa = trueWindAngle(s.heading, this.windSample.from);
     const next = this.nextPlace();
     let nextInfo = null;
@@ -507,13 +695,16 @@ export class Game {
     this.hud.update(dt, {
       heading: s.heading,
       speedKnots: this.boat.speed * BOAT.KNOTS_PER_UNIT,
-      sail: s.sail,
+      sail: this.boat.state.sail,
       windFrom: this.windSample.from,
       windStrength: this.windSample.strength,
       pointOfSail: pointOfSail(twa),
       efficiency: sailEfficiency(twa),
       next: nextInfo,
-      timeLapse: this.lapse,
+      timeLapse: this.vehicle === 'car' ? 1 : this.lapse,
+      ...(this.vehicle === 'car'
+        ? { drive: { kmh: Math.abs(this.car.forwardSpeed) * CAR.KMH_PER_UNIT, onRoad: this.islands.onRoad(s.x, s.z), reverse: this.car.forwardSpeed < -0.3 } }
+        : {}),
     });
   }
 
@@ -532,7 +723,7 @@ export class Game {
       drawCalls: this.stats.drawCalls,
       triangles: this.stats.triangles,
       lines: [
-        ['state', this.states.state ?? '-'],
+        ['state', `${this.states.state ?? '-'} · ${this.vehicle}`],
         ['pos', `${s.x.toFixed(0)}, ${s.z.toFixed(0)}`],
         ['heading', deg(s.heading)],
         ['speed', `${this.boat.speed.toFixed(2)} m/s × ${this.lapse.toFixed(1)}`],
@@ -554,6 +745,7 @@ export class Game {
     this.islands.dispose();
     this.backdrop?.dispose();
     this.boat.dispose();
+    this.car.dispose();
     this.birds.dispose();
     this.ocean.dispose();
     this.seabed.dispose();

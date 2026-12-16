@@ -55,8 +55,12 @@ src/
     Boat.ts            Entity: physics state, interpolation, buoyancy, visuals
     BoatModel.ts       Planked hull, mast, boom, cambered cross-cut sail, pennant
     WakeTrail.ts       Foam ribbon behind the stern (one draw call)
+  car/
+    CarPhysics.ts      Pure arcade 4x4 model: bicycle steering, grip, handbrake, slopes, water edge, footprints (tested)
+    Car.ts             Entity: interpolation, suspension on four wheel contacts, body lean
+    CarModel.ts        Boxy low-poly off-roader at real size (4.45 m), steering and spinning wheels
   camera/
-    ChaseCamera.ts     Chase camera: lag, roll share, speed zoom, scripted override
+    ChaseCamera.ts     Chase camera: lag, roll share, speed zoom, scripted override, boat/car profiles
   islands/
     types.ts           IslandInstance / IslandBuilder contract
     real.ts            Island from baked data: TileStreamer (LOD terrain, trees, buildings), colliders, dock
@@ -148,6 +152,18 @@ simulation states, so motion stays smooth at any refresh rate.
   world position (`place.pos`, the warp anchor) is `gamePos × world.stretch`.
 
 ## Key systems
+
+### Boat ↔ 4x4 (`core/Game.ts`, `car/`)
+
+`E` near land parks the 4x4 on the nearest road (else open ground) within
+150 m, lined up with the road and with clear ground ahead; the boat waits with
+its sail furled. `E` again within 60 m boards the boat; further away the boat
+is brought to the nearest open water within 200 m. The car drives on the
+streamed terrain (`IslandLoader.groundAt`), is slower off the road
+(`onRoad`), never enters water (ground below `CAR.SHORE`), and collides with
+the building footprints of tiles with detail (`ColliderGrid` in
+`world/colliders.ts`, filled by the tile streamer). The chase camera switches
+to a closer, lower profile (`CAR_CAMERA`).
 
 ### Sailing model (`boat/BoatPhysics.ts`)
 

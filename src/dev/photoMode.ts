@@ -44,6 +44,8 @@ export interface ShotPreset {
   dock?: string;
   /** People placed for the shot (scale references, everyday poses). */
   people?: Array<{ at: GeoPoint; facingDeg: number; pose: 'line' | 'basket' }>;
+  /** Put the player in the 4x4, parked on the nearest road or open ground to `at`; the chase camera follows it. */
+  car?: { at: At | { x: number; z: number }; headingDeg: number };
 }
 
 /** Vertical field of view of the top-down island shots. */
@@ -155,6 +157,24 @@ export const SHOT_PRESETS: readonly ShotPreset[] = [
     hud: false,
   },
   {
+    name: 'car-macquarie',
+    description: 'The 4x4 on Macquarie Street by the Botanic Gardens, three-quarter front view (chase camera)',
+    boat: { at: geo(151.2095, -33.8575), headingDeg: 190, sail: 0 },
+    simulate: 1,
+    car: { at: geo(151.2128, -33.8622), headingDeg: 0 },
+    camera: { kind: 'chase', yaw: 2.45, pitch: -0.12, distance: 8 },
+    hud: true,
+  },
+  {
+    name: 'car-kirribilli',
+    description: 'The 4x4 on a Kirribilli street with the Bridge behind (chase camera from behind)',
+    boat: { at: geo(151.2150, -33.8530), headingDeg: 300, sail: 0 },
+    simulate: 1,
+    car: { at: geo(151.2135, -33.8487), headingDeg: 225 },
+    camera: { kind: 'chase', yaw: 0.35, pitch: 0.05, distance: 11 },
+    hud: true,
+  },
+  {
     name: 'heads-exit',
     description: 'Sailing out through North and South Head into the Pacific',
     boat: { at: geo(151.2905, -33.8290), headingDeg: 40, sail: 1 },
@@ -243,10 +263,13 @@ function resolve(game: Game, preset: ShotPreset): ResolvedPreset {
       ? { ...preset.camera, position: w(preset.camera.position), target: w(preset.camera.target) }
       : preset.camera;
   const people = (preset.people ?? []).map((p) => ({ ...w(p.at), facingDeg: p.facingDeg, pose: p.pose }));
-  return { ...preset, boat: { x: boat.x, z: boat.z, headingDeg: preset.boat.headingDeg, sail: preset.boat.sail }, camera, people };
+  const car = preset.car ? { ...w(preset.car.at), headingDeg: preset.car.headingDeg } : undefined;
+  const { car: _car, ...rest } = preset;
+  return { ...rest, boat: { x: boat.x, z: boat.z, headingDeg: preset.boat.headingDeg, sail: preset.boat.sail }, camera, people, ...(car ? { car } : {}) };
 }
 
-interface ResolvedPreset extends Omit<ShotPreset, 'boat' | 'camera' | 'people'> {
+interface ResolvedPreset extends Omit<ShotPreset, 'boat' | 'camera' | 'people' | 'car'> {
+  car?: { x: number; y: number; z: number; headingDeg: number };
   people?: Array<{ x: number; y: number; z: number; facingDeg: number; pose: 'line' | 'basket' }>;
   boat: { x: number; z: number; headingDeg: number; sail: number };
   camera: { kind: 'chase'; yaw: number; pitch: number; distance: number } | ({ kind: 'fixed' } & CameraPose);
@@ -283,6 +306,22 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
   }
   if (preset.dock) stageAtJetty(game, preset);
   game.fastForward(preset.simulate, { steer: 0, sail: 0 });
+
+  if (preset.car) {
+    // Stream the ground and buildings around the car before parking it.
+    // Time-based, not frame-based: software GL renders about one frame a second.
+    const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+    for (let t = 0; t < 20000 && game.islands.groundAt(preset.car.x, preset.car.z) === undefined; t += 100) {
+      game.islands.update(0, 0, preset.car.x, preset.car.z);
+      await sleep(100);
+    }
+    for (let t = 0; t < 2000; t += 100) {
+      game.islands.update(0, 0, preset.car.x, preset.car.z);
+      await sleep(100);
+    }
+    if (!game.parkCar(preset.car.x, preset.car.z, preset.car.headingDeg * DEG)) throw new Error('no parking spot for the car');
+    game.scriptedDrive = { steer: 0, throttle: 0 };
+  }
 
   if (preset.camera.kind === 'fixed') game.chase.override = preset.camera;
   else game.chase.setOrbit(preset.camera.yaw, preset.camera.pitch, preset.camera.distance);

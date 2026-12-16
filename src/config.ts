@@ -81,6 +81,37 @@ export const BOAT = {
   KNOTS_PER_UNIT: 0.55,
 } as const;
 
+/** The 4x4: arcade handling at real size (metres, seconds). */
+export const CAR = {
+  /** Top speed on a road (m/s): 33 ≈ 120 km/h. Off the road it is capped by OFFROAD. */
+  MAX_SPEED: 33,
+  MAX_REVERSE: 7,
+  OFFROAD: 0.7,
+  /** Engine pull (m/s²) at rest; it fades (quadratically) to zero at top speed. */
+  ACCEL: 4.6,
+  BRAKE: 14,
+  /** Coasting: rolling resistance (m/s²) plus air drag (× speed²). */
+  ROLL: 0.9,
+  DRAG: 0.0015,
+  /** Front wheel lock (radians) at walking pace and at top speed. */
+  MAX_STEER: 34 * DEG,
+  MIN_STEER: 7 * DEG,
+  /** How fast the wheels turn toward the input (1/s). */
+  STEER_RESPONSE: 7,
+  WHEELBASE: 2.7,
+  /** Sideways velocity decay (tyre grip, 1/s); the handbrake drops it for drifts. */
+  GRIP: 9,
+  HANDBRAKE_GRIP: 1.6,
+  /** Collision circle (m) and the bounce kept off walls. */
+  RADIUS: 1.5,
+  RESTITUTION: 0.2,
+  /** Ground counts as land above this height (m); below is water. */
+  SHORE: 0.25,
+  GRAVITY: 9.8,
+  /** Display: m/s → km/h. */
+  KMH_PER_UNIT: 3.6,
+} as const;
+
 export const CAMERA = {
   FOV: 50,
   DISTANCE: 24,

@@ -17,6 +17,8 @@ export interface HudData {
   next: { name: string; bearing: number; distanceNm: number } | null;
   /** Time-lapse multiplier (1 near land); shown beside the heading when active. */
   timeLapse?: number;
+  /** Set while driving the 4x4: the readouts show road speed instead of sailing. */
+  drive?: { kmh: number; onRoad: boolean; reverse: boolean };
 }
 
 const TICKS = Array.from({ length: 36 }, (_, i) => {
@@ -35,6 +37,7 @@ export class Hud {
   private readonly windArrow: SVGGElement;
   private readonly nextMark: SVGGElement;
   private readonly speed: HTMLElement;
+  private readonly unit: HTMLElement;
   private readonly pos: HTMLElement;
   private readonly sailFill: HTMLElement;
   private readonly sailLabel: HTMLElement;
@@ -73,6 +76,7 @@ export class Hud {
     this.windArrow = $(this.root, '.wind');
     this.nextMark = $(this.root, '.next-mark');
     this.speed = $(this.root, '.speed-value');
+    this.unit = $(this.root, '.speed .unit');
     this.pos = $(this.root, '.pos');
     this.sailFill = $(this.root, '.sail .fill');
     this.sailLabel = $(this.root, '.sail-label');
@@ -111,6 +115,19 @@ export class Hud {
     this.accum += dt;
     if (this.accum < 0.08) return;
     this.accum = 0;
+    const driving = !!d.drive;
+    if (this.root.dataset['vehicle'] !== (driving ? 'car' : 'boat')) this.root.dataset['vehicle'] = driving ? 'car' : 'boat';
+    if (d.drive) {
+      setText(this.speed, String(Math.round(d.drive.kmh)));
+      setText(this.unit, 'km/h');
+      setText(this.pos, d.drive.reverse ? 'reverse' : d.drive.onRoad ? 'on the road' : 'off-road');
+      this.pos.dataset['quality'] = d.drive.onRoad ? 'good' : 'ok';
+      setText(this.headingLabel, `HDG ${String(Math.round((hDeg + 360) % 360)).padStart(3, '0')}°`);
+      setText(this.sailLabel, 'E · back to the boat');
+      this.updateNext(d);
+      return;
+    }
+    setText(this.unit, 'kn');
     setText(this.speed, d.speedKnots.toFixed(1));
     setText(this.pos, d.pointOfSail);
     this.pos.dataset['quality'] = d.efficiency > 0.75 ? 'good' : d.efficiency > 0.3 ? 'ok' : 'poor';
@@ -118,6 +135,10 @@ export class Hud {
     const lapseText = lapse < 1.05 ? '' : ` · time ×${lapse < 10 ? lapse.toFixed(1) : Math.round(lapse)}`;
     setText(this.headingLabel, `HDG ${String(Math.round((hDeg + 360) % 360)).padStart(3, '0')}°${lapseText}`);
     setText(this.sailLabel, d.sail < 0.02 ? 'Sail furled' : d.sail > 0.98 ? 'Full sail' : `Sail ${Math.round(d.sail * 100)}%`);
+    this.updateNext(d);
+  }
+
+  private updateNext(d: HudData): void {
     const nextText = d.next
       ? `Next · <strong>${escapeHtml(d.next.name)}</strong> · ${String(Math.round(d.next.bearing)).padStart(3, '0')}° · ${Math.round(d.next.distanceNm).toLocaleString()} nm`
       : 'Open ocean';

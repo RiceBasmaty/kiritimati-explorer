@@ -55,6 +55,12 @@ export interface IslandInstance {
   readonly jetty?: Jetty;
   /** Terrain height at a world position, if the place has height data there (else undefined). */
   groundAt?(x: number, z: number): number | undefined;
+  /** Obstacles for ground vehicles near a world position (building footprints, landmarks), appended to `out`. */
+  obstaclesNear?(x: number, z: number, r: number, out: Collider[]): Collider[];
+  /** True on a road (world x/z). */
+  onRoad?(x: number, z: number): boolean;
+  /** Direction of the road at a world position (radians, 0 = north, clockwise), or null off the road. */
+  roadDirection?(x: number, z: number): number | null;
   /** Per-frame hook: streaming around the player (world x/z) and animation. Optional. */
   update?(dt: number, time: number, focusX?: number, focusZ?: number): void;
   dispose(): void;

@@ -194,6 +194,28 @@ export class RoadIndex {
     }
   }
 
+  /** Direction (radians, 0 = north/-z, clockwise) of the nearest carriageway at x/z, or null off the road. */
+  direction(x: number, z: number): number | null {
+    const C = RoadIndex.CELL;
+    const list = this.cells.get(`${Math.floor(x / C)},${Math.floor(z / C)}`);
+    if (!list) return null;
+    let best = Infinity;
+    let dir: number | null = null;
+    for (const { s } of list) {
+      const [ax, az, bx, bz, half] = s as unknown as [number, number, number, number, number];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      const d2 = (ax + dx * t - x) ** 2 + (az + dz * t - z) ** 2;
+      if (d2 < half * half && d2 < best) {
+        best = d2;
+        dir = Math.atan2(dx, -dz);
+      }
+    }
+    return dir;
+  }
+
   /** True when x/z is on a carriageway (widened by `margin` metres). */
   onRoad(x: number, z: number, margin = 0): boolean {
     const C = RoadIndex.CELL;

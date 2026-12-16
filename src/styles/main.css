@@ -387,6 +387,11 @@ body.ready .boot-splash {
   transform-origin: left;
   transform: scaleX(0);
 }
+/* Driving the 4x4: no sail bar or wind arrow, just speed, heading and the way back. */
+.hud[data-vehicle='car'] .sail .bar,
+.hud[data-vehicle='car'] .compass .wind {
+  display: none;
+}
 
 .next {
   position: absolute;

@@ -19,7 +19,7 @@ import { noise2D } from '../kit/terrain';
 import { buildGridMeshes, type ColourFn } from '../kit/tileMesh';
 import { stylisedMaterial } from '../style/materials';
 import { color, shade, TOKENS, PALETTE, type Token } from '../style/palette';
-import { polygonCollider, circleCollider, type Collider } from '../world/colliders';
+import { polygonCollider, circleCollider, ColliderGrid, type Collider } from '../world/colliders';
 import { type BuildingRecord, type Level, PlaceData, type TileData } from '../world/placeData';
 import { LandClass, type Flora } from '../world/worldData';
 import { buildCity } from './buildings';
@@ -156,6 +156,10 @@ export class TileStreamer {
   city: CityProvider | null = null;
   /** Roads of the loaded L1 tiles, to keep plants off them. */
   readonly roads = new RoadIndex();
+  /** Building footprints of tiles with detail, in world metres (cars drive around them). */
+  readonly obstacles = new ColliderGrid(48);
+  /** World position of the island-local origin (for `obstacles`). */
+  worldOffset = { x: 0, z: 0 };
 
   constructor(
     readonly data: PlaceData,
@@ -210,6 +214,7 @@ export class TileStreamer {
         disposeObject(b.detail);
         b.detail = null;
         this.city?.remove(key(b.tile.i, b.tile.j));
+        this.obstacles.remove(key(b.tile.i, b.tile.j));
         this.dirty = true;
       }
     }
@@ -276,6 +281,8 @@ export class TileStreamer {
     if (recs.length) {
       if (this.city) this.city.add(key(t.i, t.j), recs);
       else detail.add(buildCity(recs, { height, exclude: this.cityExclude }).group);
+      const { x: ox, z: oz } = this.worldOffset;
+      this.obstacles.add(key(t.i, t.j), recs.filter((r) => r.points.length >= 3).map((r) => polygonCollider(r.points, ox, oz)));
     }
     b.detail = detail;
     b.group.add(detail);
@@ -287,7 +294,10 @@ export class TileStreamer {
     if (!b) return;
     this.built[level].delete(k);
     if (level === 'L1' && b.detail) this.city?.remove(k);
-    if (level === 'L1') this.roads.remove(k);
+    if (level === 'L1') {
+      this.roads.remove(k);
+      this.obstacles.remove(k);
+    }
     this.group.remove(b.group);
     disposeObject(b.group);
     this.data.dropTile(level, b.tile.i, b.tile.j);
@@ -411,6 +421,7 @@ export async function buildRealIsland(ctx: IslandBuildContext, data: PlaceData, 
   root.position.set(originX, 0, originZ);
   const dockXZ = data.header.dock ?? [0, 0];
   const streamer = new TileStreamer(data, seed, { x: dockXZ[0], z: dockXZ[1], r: 1500 });
+  streamer.worldOffset = { x: originX, z: originZ };
   streamer.cityExclude = opts.cityExclude ?? [];
   if (opts.city) {
     streamer.city = opts.city;
@@ -429,6 +440,8 @@ export async function buildRealIsland(ctx: IslandBuildContext, data: PlaceData, 
   for (const ring of data.rings('coast')) if (ring.length >= 3) colliders.push(polygonCollider(ring, originX, originZ));
   if (dock) colliders.push(circleCollider(originX + dock.buoyPos[0], originZ + dock.buoyPos[1], 0.8));
   colliders.push(...(decoration.colliders ?? []));
+  // Landmarks on land block cars too.
+  streamer.obstacles.add('landmarks', [...(decoration.colliders ?? [])]);
 
   const sheltered = lagoonRegions(data).map((r) => ({ x: r.x + originX, z: r.z + originZ, radius: r.radius }));
   sheltered.push(...(decoration.sheltered ?? []));
@@ -440,6 +453,9 @@ export async function buildRealIsland(ctx: IslandBuildContext, data: PlaceData, 
     sheltered,
     streamer,
     groundAt: (x, z) => data.height(x - originX, z - originZ),
+    obstaclesNear: (x, z, r, out) => streamer.obstacles.query(x, z, r, out),
+    onRoad: (x, z) => streamer.roads.onRoad(x - originX, z - originZ, 1),
+    roadDirection: (x, z) => streamer.roads.direction(x - originX, z - originZ),
     ...(dock ? { jetty: { ...dock.jetty, x: dock.jetty.x + originX, z: dock.jetty.z + originZ } } : {}),
     ...(spawn ? { spawn } : {}),
     ...(decoration.triggers ? { triggers: decoration.triggers } : {}),

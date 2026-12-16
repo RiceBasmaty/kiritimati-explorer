@@ -43,6 +43,9 @@ npm run dev          # http://localhost:5173
 | `A` `D` / `←` `→` | Steer                   |
 | Mouse drag        | Look around (recentres); invert in title screen or debug panel |
 | Wheel or `+` `-`  | Zoom                    |
+| `E`               | Go ashore in the 4x4 (near land) · back aboard (the boat comes to the nearest water) |
+| `W` `S` (4x4)     | Accelerate · brake, then reverse |
+| `Space` (4x4)     | Handbrake (slide the rear) |
 | `M`               | Navigation chart (click: waypoint · right-click / long-press: clear · wheel, drag, pinch: zoom and pan · `Esc` closes) |
 | `` ` ``           | Toggle debug panel      |
 

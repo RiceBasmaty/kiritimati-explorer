@@ -21,12 +21,46 @@ export interface CameraPose {
   far?: number;
 }
 
+/** How the camera frames what it follows (the boat by default; the car is smaller and nearer the ground). */
+export interface CameraProfile {
+  distance: number;
+  min: number;
+  max: number;
+  /** Look-at point above the followed object (m). */
+  focusHeight: number;
+  heightRatio: number;
+  /** Extra distance per m/s of speed. */
+  speedZoom: number;
+  lookAhead: number;
+}
+
+export const BOAT_CAMERA: CameraProfile = {
+  distance: CAMERA.DISTANCE,
+  min: CAMERA.MIN_DISTANCE,
+  max: CAMERA.MAX_DISTANCE,
+  focusHeight: 3,
+  heightRatio: CAMERA.HEIGHT_RATIO,
+  speedZoom: CAMERA.SPEED_ZOOM,
+  lookAhead: CAMERA.LOOK_AHEAD_S,
+};
+
+export const CAR_CAMERA: CameraProfile = {
+  distance: 9.5,
+  min: 5,
+  max: 32,
+  focusHeight: 1.5,
+  heightRatio: 0.3,
+  speedZoom: 0.1,
+  lookAhead: 0.25,
+};
+
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
   override: CameraPose | null = null;
   private yaw = 0;
   private orbitOffset = 0;
   private pitchOffset = 0;
+  private profile: CameraProfile = BOAT_CAMERA;
   private distance: number = CAMERA.DISTANCE;
   private targetDistance: number = CAMERA.DISTANCE;
   private roll = 0;
@@ -76,7 +110,21 @@ export class ChaseCamera {
 
   /** +1 zooms out, -1 zooms in. */
   zoom(direction: number): void {
-    this.targetDistance = clamp(this.targetDistance * (1 + direction * 0.12), CAMERA.MIN_DISTANCE, CAMERA.MAX_DISTANCE);
+    this.targetDistance = clamp(this.targetDistance * (1 + direction * 0.12), this.profile.min, this.profile.max);
+  }
+
+  /** Jump to the framing next frame instead of easing (teleports, photo mode). */
+  snap(): void {
+    this.initialised = false;
+    this.distance = this.targetDistance;
+  }
+
+  /** Switch framing (boat ↔ car). The camera eases to the new distance. */
+  setProfile(p: CameraProfile, snapYaw?: number): void {
+    if (p === this.profile) return;
+    this.profile = p;
+    this.targetDistance = p.distance;
+    if (snapYaw !== undefined) this.yaw = snapYaw;
   }
 
   setAspect(aspect: number): void {
@@ -121,11 +169,12 @@ export class ChaseCamera {
       }
     }
     const speed = Math.hypot(vx, vz);
-    this.distance = damp(this.distance, this.targetDistance + speed * CAMERA.SPEED_ZOOM, 2.5, dt);
+    const pr = this.profile;
+    this.distance = damp(this.distance, this.targetDistance + speed * pr.speedZoom, 2.5, dt);
 
-    this.focus.set(target.x + vx * CAMERA.LOOK_AHEAD_S, target.y + 3, target.z + vz * CAMERA.LOOK_AHEAD_S);
+    this.focus.set(target.x + vx * pr.lookAhead, target.y + pr.focusHeight, target.z + vz * pr.lookAhead);
     const yaw = this.yaw + this.orbitOffset;
-    const elevation = Math.atan(CAMERA.HEIGHT_RATIO) + this.pitchOffset;
+    const elevation = Math.atan(pr.heightRatio) + this.pitchOffset;
     const horiz = Math.cos(elevation) * this.distance;
     this.desired.set(this.focus.x - Math.sin(yaw) * horiz, this.focus.y + Math.sin(elevation) * this.distance, this.focus.z + Math.cos(yaw) * horiz);
     const minY = waterAt(this.desired.x, this.desired.z) + 1.5;

@@ -11,7 +11,7 @@ export const Axes = ['steer', 'sail', 'moveX', 'moveY'] as const;
 export type Axis = (typeof Axes)[number];
 
 /** Discrete actions with press edges. */
-export const Buttons = ['interact', 'passport', 'map', 'menu', 'debug', 'zoomIn', 'zoomOut'] as const;
+export const Buttons = ['interact', 'passport', 'map', 'menu', 'debug', 'zoomIn', 'zoomOut', 'handbrake'] as const;
 export type Button = (typeof Buttons)[number];
 
 export interface InputSource {
@@ -75,6 +75,7 @@ export const DEFAULT_KEY_BINDINGS = {
     debug: ['Backquote'],
     zoomIn: ['Equal', 'NumpadAdd'],
     zoomOut: ['Minus', 'NumpadSubtract'],
+    handbrake: ['Space'],
   },
 } satisfies {
   axes: Record<Axis, { negative: string[]; positive: string[] }>;
