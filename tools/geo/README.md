@@ -55,6 +55,9 @@ Licences and the required attribution: [`ATTRIBUTION.md`](../../ATTRIBUTION.md).
 | `geo.terrain: "profile"` | For atolls: synthetic height profile instead of the DEM. |
 | `geo.lagoon` (`close`/`hull`), `passWidth`, `hullRatio`, `reefMaxWidth`, `lagoonDepth` | Lagoon detection and reef shaping. |
 | `geo.buildings`, `treePoints`, `heroExclude` | Sydney: OSM buildings and trees; skip footprints near hand-modelled landmarks. |
+| `geo.core`, `coreFadeM` | City core crop: every building (all Overture sources) inside `walkableZone`, thinning out over `coreFadeM`; urban land beyond becomes bush. Without it, OSM buildings only (full in the walkable zone, massing along the shore). |
+| `geo.demSmooth` | Gaussian sigma (DEM cells) applied after `demOpen`, to remove the terraces opening leaves. |
+| `geo.roads` | Overture road segments as tile layers `roads.meta` (points, class) / `roads.coords`: major roads on all land, minor roads in the core; bridges and tunnels left out. |
 | `geo.dock` | Real lon/lat of the dock marker. |
 
 See `DEFAULTS` in `build.py` for every option.

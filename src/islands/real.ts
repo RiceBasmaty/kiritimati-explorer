@@ -24,6 +24,7 @@ import { type BuildingRecord, type Level, PlaceData, type TileData } from '../wo
 import { LandClass, type Flora } from '../world/worldData';
 import { buildCity } from './buildings';
 import { disposeObject } from './dispose';
+import { buildRoads, RoadIndex } from './roads';
 import type { IslandBuildContext, IslandInstance, Jetty, Region, SpawnPoint, Trigger } from './types';
 import { instancePlants, scatterTile, type Plant } from './vegetation';
 
@@ -153,6 +154,8 @@ export class TileStreamer {
   cityExclude: Array<{ x: number; z: number; r: number }> = [];
   extraPlants: Plant[] = [];
   city: CityProvider | null = null;
+  /** Roads of the loaded L1 tiles, to keep plants off them. */
+  readonly roads = new RoadIndex();
 
   constructor(
     readonly data: PlaceData,
@@ -239,6 +242,15 @@ export class TileStreamer {
         chunks.set(key(tile.i * 4 + ci, tile.j * 4 + cj), m);
         group.add(m);
       }
+      // Roads on every loaded L1 tile: cheap, and they read from far away.
+      const recs = tile.roads();
+      if (recs.length) {
+        this.roads.add(k, recs);
+        const inTile = (x: number, z: number): boolean =>
+          x >= tile.i * tile.size && x < (tile.i + 1) * tile.size && z >= tile.j * tile.size && z < (tile.j + 1) * tile.size;
+        const roads = buildRoads(recs, (x, z) => (inTile(x, z) ? tile.grid.height(x, z) : this.data.height(x, z)));
+        if (roads) group.add(roads);
+      }
     } else {
       const meshes = buildGridMeshes(tile.grid, { step: 1, chunkNodes: 64, colour: this.colour, name: 'L0', skirt: 2 });
       for (const m of meshes.values()) group.add(m);
@@ -256,8 +268,10 @@ export class TileStreamer {
     const plants = scatterTile(t.grid, this.data.flora, { seed: this.seed * 7919 + t.i * 131 + t.j, max: STREAM.plantsPerTile, near: this.near, height });
     const [x0, z0] = [t.i * t.size, t.j * t.size];
     for (const p of this.extraPlants) if (p.x >= x0 && p.x < x0 + t.size && p.z >= z0 && p.z < z0 + t.size) plants.push(p);
-    plants.push(...mappedTrees(t, this.data.flora, height, this.seed));
-    if (plants.length) detail.add(instancePlants(plants, true, 1024));
+    // Scattered plants keep off the road and its footpath; mapped street trees only off the carriageway.
+    const scattered = plants.filter((p) => !this.roads.onRoad(p.x, p.z, 3));
+    for (const p of mappedTrees(t, this.data.flora, height, this.seed)) if (!this.roads.onRoad(p.x, p.z, 0.5)) scattered.push(p);
+    if (scattered.length) detail.add(instancePlants(scattered, true, 1024));
     const recs = t.buildings();
     if (recs.length) {
       if (this.city) this.city.add(key(t.i, t.j), recs);
@@ -273,6 +287,7 @@ export class TileStreamer {
     if (!b) return;
     this.built[level].delete(k);
     if (level === 'L1' && b.detail) this.city?.remove(k);
+    if (level === 'L1') this.roads.remove(k);
     this.group.remove(b.group);
     disposeObject(b.group);
     this.data.dropTile(level, b.tile.i, b.tile.j);

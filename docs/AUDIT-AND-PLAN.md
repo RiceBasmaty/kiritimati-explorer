@@ -296,6 +296,30 @@ Target play times (tuning targets):
 
 Rule: never more than ≈ 90 s without something happening.
 
+### 6.2a Revised: dense 1:1 city cores, compressed land between (December 2026)
+
+Testing Sydney showed that true space everywhere leaves too much ground
+between the interesting parts. The revised model, like Euro Truck Simulator
+or GTA's Los Santos:
+
+| Layer | Scale | Example |
+|---|---|---|
+| Objects (buildings, vehicles, landmarks, Uluru) | 1:1 | The boat is never bigger than the Opera House |
+| City cores | 1:1 **crop**, not shrunk | Sydney: CBD, The Rocks, Opera House, Botanic Gardens, Kirribilli, North Sydney (≈ 3.5 × 4.7 km) with every footprint, real roads and parks; buildings thin out over 400 m beyond it and suburbs give way to bush |
+| Land between places | ≈ 1:100, real route, set-piece stops | Sydney → Uluru road ≈ 28 km, 12–15 min at 120 km/h: Blue Mountains, Dubbo, Broken Hill, Coober Pedy, Uluru |
+| Ocean | ≈ 1:200–1:500 | Crossings of 5–10 min by boat; jet for the long hops |
+
+Cities are cropped, never scaled: halving a city would halve its streets
+while the buildings keep their real size. Outside the cores the world map is
+a stylised chart, not true latitude and longitude.
+
+Why Sydney looked empty before: the bake kept only OSM buildings in a
+2 × 1.8 km zone plus a shoreline strip (6,914 of 59,836 Overture footprints),
+and the surface model (Copernicus GLO-30 is a DSM) still held building and
+tree heights, so the ground rose through buildings. Now: all sources in the
+core (10,244 buildings), a 390 m grey opening plus smoothing of the DSM,
+buildings stand on the lowest ground under them, and 572 km of roads.
+
 ### 6.3 Vehicles
 
 Every vehicle shares the same 1:1 world and the time-lapse; each has its own
@@ -342,7 +366,7 @@ budget per kit set from the Sydney measurements.
 
 ### 6.5 Order
 
-1. Sydney at real size with the kit (in progress: city, Opera House, Bridge, Sydney Tower).
+1. Sydney core at real size with the kit: done (city core crop, roads, landmarks). Next: the first stretch of the compressed Sydney → Uluru road.
 2. World data to a CDN; true 1:1 positions everywhere with time-lapse pacing.
 3. The current sailing route with kits 11–13.
 4. New Zealand by 4x4 (driving physics, kits 6–7, nature kits).

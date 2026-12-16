@@ -139,6 +139,12 @@ export interface BuildingRecord {
   full: boolean;
 }
 
+/** A road centreline (island-local metres) and its class (see src/islands/roads.ts). */
+export interface RoadRecord {
+  cls: number;
+  points: Array<[number, number]>;
+}
+
 export type Level = 'L0' | 'L1';
 
 interface TileHeader {
@@ -178,6 +184,23 @@ export class TileData {
       const points: Array<[number, number]> = [];
       for (let i = 0; i < n; i++, o += 2) points.push([cx + coords[o]! * q, cz + coords[o + 1]! * q]);
       out.push({ points, height: meta[b + 1]! / 20, style: meta[b + 2]!, roof: meta[b + 3]!, full: meta[b + 4] === 1 });
+    }
+    return out;
+  }
+
+  roads(): RoadRecord[] {
+    if (!this.c.header.layers['roads.meta']) return [];
+    const meta = array<Uint16Array>(this.c, 'roads.meta');
+    const coords = array<Int16Array>(this.c, 'roads.coords');
+    const q = this.c.header.layers['roads.coords']!.quantum ?? 0.05;
+    const [cx, cz] = this.centre;
+    const out: RoadRecord[] = [];
+    let o = 0;
+    for (let r = 0; r < meta.length; r += 2) {
+      const n = meta[r]!;
+      const points: Array<[number, number]> = [];
+      for (let i = 0; i < n; i++, o += 2) points.push([cx + coords[o]! * q, cz + coords[o + 1]! * q]);
+      out.push({ cls: meta[r + 1]!, points });
     }
     return out;
   }

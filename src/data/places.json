@@ -21,10 +21,10 @@
       ],
       "detail": "hero",
       "walkableZone": [
-        151.2,
-        -33.866,
-        151.222,
-        -33.85
+        151.194,
+        -33.878,
+        151.232,
+        -33.836
       ],
       "flag": "/flags/au.svg",
       "landmark": "Sydney Opera House and Sydney Harbour Bridge",
@@ -54,7 +54,7 @@
         "simplifyM": 2.5,
         "verticalExaggeration": 1,
         "dem": "glo30",
-        "demOpen": 5,
+        "demOpen": 13,
         "dropWidth": 40,
         "beachWidth": 4,
         "coastFade": 8,
@@ -92,7 +92,11 @@
             45
           ]
         ],
-        "chartTolerance": 15
+        "chartTolerance": 15,
+        "demSmooth": 1.5,
+        "core": true,
+        "coreFadeM": 400,
+        "roads": true
       },
       "world": {
         "farScale": 1.0,

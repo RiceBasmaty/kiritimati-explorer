@@ -69,7 +69,15 @@ DEFAULTS = {  # lengths in game metres (1:1 except Grande Terre / Viti Levu beyo
     "buildings": False, "treePoints": False, "massingShoreM": 160.0, "maxMassing": 6000, "seaWaterKm2": 0.3,
     "minBuildingAreaM2": 30.0, "heroExclude": [], "chartTolerance": 40.0, "flora": "tropical", "lagoon": "close",
     "hullRatio": 0.25, "reefMaxWidth": 400.0, "colliderTol": 3.0,
+    # City core crop: with "core" set, every building (all Overture sources) inside the walkable zone is kept,
+    # buildings thin out over coreFadeM beyond it, and urban land further out turns to bush.
+    "core": False, "coreFadeM": 400.0, "demSmooth": 0.0, "roads": False,
 }
+
+# Road classes shared with src/islands/roads.ts (keep in sync).
+ROAD_CLASS = {"motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4, "residential": 5, "unclassified": 5,
+              "living_street": 5, "unknown": 5, "service": 6, "pedestrian": 7}
+ROAD_MAJOR = 4  # classes up to tertiary are kept outside the core
 
 
 def log(msg: str) -> None:
@@ -204,6 +212,8 @@ class Dem:
             if n > 1:
                 # Copernicus is a surface model: open (erode then dilate) to strip buildings and canopy.
                 data = ndimage.grey_opening(data, size=(n, n))
+            if place.cfg["demSmooth"] > 0:
+                data = ndimage.gaussian_filter(data, place.cfg["demSmooth"])
             self.tiles.append((data, tr))
 
     def sample(self, lon360: np.ndarray, lat: np.ndarray) -> np.ndarray:
@@ -433,11 +443,13 @@ def bake_buildings(place: Place, coast_m, table) -> dict:
     hero = [(lon, lat, r) for lon, lat, r in cfg["heroExclude"]]
     pts, meta = [], []
     stats = {"full": 0, "massing": 0, "skipped": 0}
+    core = cfg["core"]
+    core_m = shapely.transform(walk, lambda cc: np.column_stack(place.proj.to_metres(cc[:, 0], cc[:, 1]))) if core else None
     geoms = shapely.from_wkb(table["geometry"].to_numpy(zero_copy_only=False))
     cols = {k: table[k].to_pylist() for k in ("height", "num_floors", "class", "subtype", "roof_shape", "sources", "is_underground")}
     for i, g in enumerate(geoms):
         src = cols["sources"][i]
-        if not src or src[0]["dataset"] != "OpenStreetMap" or cols["is_underground"][i]:
+        if not src or (not core and src[0]["dataset"] != "OpenStreetMap") or cols["is_underground"][i]:
             stats["skipped"] += 1
             continue
         if g is None or g.is_empty:
@@ -454,7 +466,13 @@ def bake_buildings(place: Place, coast_m, table) -> dict:
         if poly_m.area < cfg["minBuildingAreaM2"]:
             continue
         full = walk.contains(c)
-        if not full:
+        if core and not full:
+            # Thin out with distance beyond the core (a stable per-building hash, not a random draw).
+            d = core_m.distance(poly_m.centroid)
+            if d > cfg["coreFadeM"] or ((i * 2654435761) % 1000) / 1000 < d / cfg["coreFadeM"]:
+                stats["skipped"] += 1
+                continue
+        elif not full:
             if coast_m.distance(poly_m.centroid) > cfg["massingShoreM"]:
                 stats["skipped"] += 1
                 continue
@@ -466,7 +484,7 @@ def bake_buildings(place: Place, coast_m, table) -> dict:
         shape = (cols["roof_shape"][i] or "").lower()
         if style in (TERRACE, SANDSTONE) and hm < 25 and rectangular:
             roof = ROOF_HIPPED if shape in ("hipped", "pyramidal") or (style == TERRACE and (i % 3 == 0)) else ROOF_GABLED
-        if not full or roof != ROOF_FLAT:
+        if (not full and not core) or roof != ROOF_FLAT:
             poly_m = rect
         else:
             poly_m = shapely.simplify(poly_m, 0.8, preserve_topology=True)
@@ -479,7 +497,7 @@ def bake_buildings(place: Place, coast_m, table) -> dict:
         cx, cz = poly_m.centroid.x, poly_m.centroid.y
         hg = hm * float(place.proj.local_scale(np.array(cx), np.array(cz)))
         pts.append(np.column_stack([gx, gz]))
-        meta.append((len(ring), min(65535, int(round(hg * 20))), style, roof, 1 if full else 0))
+        meta.append((len(ring), min(65535, int(round(hg * 20))), style, roof, 1 if (full or core) else 0))
         stats["full" if full else "massing"] += 1
     # Keep the massing buildings nearest the anchor if over budget.
     full_idx = [i for i, m in enumerate(meta) if m[4] == 1]
@@ -491,6 +509,62 @@ def bake_buildings(place: Place, coast_m, table) -> dict:
         stats["massing"] = len(mass_idx)
     keep = full_idx + mass_idx
     return {"pts": [pts[i] for i in keep], "meta": [meta[i] for i in keep], "stats": stats}
+
+
+def _road_spans(flags, length: float) -> list[tuple[float, float]]:
+    """Parts of a segment (fractions 0–1) that are neither bridge nor tunnel: those are not draped on the ground."""
+    cut = []
+    for f in flags or []:
+        if {"is_bridge", "is_tunnel"} & set(f.get("values") or []):
+            b = f.get("between")
+            cut.append((b[0], b[1]) if b else (0.0, 1.0))
+    spans, t = [], 0.0
+    for a, b in sorted(cut):
+        if a > t:
+            spans.append((t, a))
+        t = max(t, b)
+    if t < 1.0:
+        spans.append((t, 1.0))
+    return [(a, b) for a, b in spans if (b - a) * length > 4]
+
+
+def bake_roads(place: Place, land_ll) -> list[tuple[np.ndarray, int]]:
+    """Road centrelines on land, in island-local game metres, cut into pieces of at most ~240 m.
+    Minor roads only in the core (and its fade band); bridges and tunnels are left out."""
+    import shapely.ops
+    cfg = place.cfg
+    t = overture(place.id, "transportation", "segment", place.bbox, ["subtype", "class", "road_flags", "geometry"],
+                 pc.field("subtype") == "road", ".roads")
+    keep = shapely.buffer(bbox_polygon(place.walk), cfg["coreFadeM"] / (DEG * EARTH_R), join_style="mitre")
+    land = shapely.prepare(land_ll) or land_ll
+    out = []
+    geoms = shapely.from_wkb(t["geometry"].to_numpy(zero_copy_only=False))
+    for cl, flags, g in zip(t["class"].to_pylist(), t["road_flags"].to_pylist(), geoms):
+        code = ROAD_CLASS.get(cl or "")
+        if code is None or g is None or g.geom_type != "LineString":
+            continue
+        g = shapely.transform(g, to360)
+        if code > ROAD_MAJOR and not shapely.intersects(keep, g):
+            continue
+        for a, b in _road_spans(flags, g.length * DEG * EARTH_R):
+            piece = shapely.ops.substring(g, a, b, normalized=True)
+            piece = shapely.intersection(piece, land_ll)
+            if code > ROAD_MAJOR:
+                piece = shapely.intersection(piece, keep)
+            for part in shapely.get_parts(piece):
+                if part.geom_type != "LineString" or part.is_empty:
+                    continue
+                gpart = place.to_game(part, 0.6)
+                for line in shapely.get_parts(gpart):
+                    if line.geom_type != "LineString" or line.length < 3:
+                        continue
+                    n = max(1, int(math.ceil(line.length / 240)))
+                    for k in range(n):
+                        sub = shapely.ops.substring(line, k / n, (k + 1) / n, normalized=True)
+                        c = np.asarray(sub.coords)
+                        if len(c) >= 2:
+                            out.append((c, code))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -597,6 +671,14 @@ def collect_layers(place: Place):
             g = polygons_only(shapely.intersection(shapely.make_valid(shapely.transform(g, to360)), clip))
             if not g.is_empty:
                 tgt.append(g)
+
+    if cfg["core"]:
+        # Outside the city core the suburbs give way to bush.
+        f = cfg["coreFadeM"] / (DEG * EARTH_R)
+        keep = shapely.buffer(bbox_polygon(place.walk), f, join_style="mitre")
+        bush = [polygons_only(shapely.difference(g, keep)) for g in urban]
+        urban = [x for x in (polygons_only(shapely.intersection(g, keep)) for g in urban) if not x.is_empty]
+        natural.setdefault(SCRUB, []).extend(x for x in bush if not x.is_empty)
 
     wt = overture(pid, "base", "water", b, ["subtype", "class", "geometry"])
     lakes, ocean = [], []
@@ -732,6 +814,10 @@ def process(raw: dict, zone) -> dict:
         tpts = np.column_stack([tx, tz])
         stats["trees"] = len(tpts)
     bcent = np.array([p.mean(axis=0) for p in bpts]) if bpts else np.zeros((0, 2))
+    roads = bake_roads(place, land_ll) if cfg["roads"] else []
+    if roads:
+        stats["roads"] = {"pieces": len(roads), "km": round(sum(float(np.sum(np.hypot(*np.diff(c, axis=0).T))) for c, _ in roads) / 1000, 1)}
+    rcent = np.array([c[len(c) // 2] for c, _ in roads]) if roads else np.zeros((0, 2))
 
     # --- tiles
     pdir = OUT / place.id
@@ -768,6 +854,12 @@ def process(raw: dict, zone) -> dict:
                         w.add("buildings.meta", np.array([bmeta[k] for k in sel], dtype=np.uint16))
                         rel = np.concatenate([bpts[k] for k in sel]) - [cx, cz]
                         w.add("buildings.coords", np.clip(np.round(rel / 0.05), -32768, 32767).astype(np.int16), quantum=0.05)
+                if len(rcent):
+                    sel = np.flatnonzero((np.floor(rcent[:, 0] / size) == i) & (np.floor(rcent[:, 1] / size) == j))
+                    if len(sel):
+                        w.add("roads.meta", np.array([(len(roads[k][0]), roads[k][1]) for k in sel], dtype=np.uint16))
+                        rel = np.concatenate([roads[k][0] for k in sel]) - [cx, cz]
+                        w.add("roads.coords", np.clip(np.round(rel / 0.05), -32768, 32767).astype(np.int16), quantum=0.05)
                 if len(tpts):
                     sel = (np.floor(tpts[:, 0] / size) == i) & (np.floor(tpts[:, 1] / size) == j)
                     if sel.any():

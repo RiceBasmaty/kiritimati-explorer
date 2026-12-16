@@ -121,6 +121,15 @@ export const stylisedDoubleMaterial = createStylised(THREE.DoubleSide, 'stylised
 /** Double-sided with back-lit translucency: sails, pennants, flags. */
 export const clothMaterial = createStylised(THREE.DoubleSide, 'stylised-cloth', true);
 
+/** Flat decals draped on the terrain (roads): pulled towards the camera in depth, finer layers further. */
+export function decalMaterial(name: string, layer: number): THREE.MeshToonMaterial {
+  const m = createStylised(THREE.FrontSide, name);
+  m.polygonOffset = true;
+  m.polygonOffsetFactor = -1 - layer;
+  m.polygonOffsetUnits = -2 - 2 * layer;
+  return m;
+}
+
 export interface PaintOptions {
   /** Random per-face brightness variation (0.04 = ±4%). */
   jitter?: number;

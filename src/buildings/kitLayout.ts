@@ -144,6 +144,10 @@ export function chooseType(rec: BuildingRecord, r: Rect, pick: number): string {
   }
 }
 
+const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const;
+/** Metres a module is sunk below the lowest ground under it. */
+const SINK = 0.4;
+
 /** Stack height (kit units) for `pieces` floor pieces of a module, ground included. */
 function stackHeight(m: Module, pieces: number): number {
   return m.ground + Math.max(0, pieces - 1) * m.floor + m.top;
@@ -223,8 +227,15 @@ export function layoutBuilding(rec: BuildingRecord, opts: KitLayoutOptions): Kit
       const k = hash(x, z, 4);
       // Rows of terraces vary their colours house by house; larger buildings keep one palette.
       const palette = names[Math.floor((type === 'terrace' ? k : pick) * names.length)]!;
-      const half = (Math.max(stepW, cellD) / 2) * 0.9;
-      const y = Math.min(opts.height(x, z), opts.height(x + wAxis.x * half, z + wAxis.z * half), opts.height(x - wAxis.x * half, z - wAxis.z * half));
+      // Stand on the lowest ground under the module (centre and four corners), sunk a little so
+      // no gap shows on a slope; the uphill side then reads as a plinth, not as ground poking through.
+      const hu = stepW / 2;
+      const hv = cellD / 2;
+      let y = opts.height(x, z);
+      for (const [su, sv] of CORNERS) {
+        y = Math.min(y, opts.height(x + wAxis.x * hu * su + dAxis.x * hv * sv, z + wAxis.z * hu * su + dAxis.z * hv * sv));
+      }
+      y -= SINK;
       const b: KitBuilding = { type, at: [x, y, z], turn, palette, scale: s, stretch, seed: Math.floor(k * 997) };
       if (m.floors[1] > 1) b.floors = pieces;
       if (top) b.top = top;
@@ -235,6 +246,7 @@ export function layoutBuilding(rec: BuildingRecord, opts: KitLayoutOptions): Kit
   }
   return out;
 }
+
 
 /** Layout lines for many footprints. */
 export function layoutCity(recs: readonly BuildingRecord[], opts: KitLayoutOptions): KitBuilding[] {

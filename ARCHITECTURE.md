@@ -62,6 +62,7 @@ src/
     real.ts            Island from baked data: TileStreamer (LOD terrain, trees, buildings), colliders, dock
     vegetation.ts      Instanced plants per land class and flora
     buildings.ts       OSM footprints → facades, roofs, massing (chunked)
+    roads.ts           Baked road centrelines → draped ribbons (footpath, asphalt, centre line), RoadIndex keeps plants off them
     au.ts              Sydney: hero landmarks at real positions (module file name = place id)
     placeholder.ts     Sand cay + buoy for places without data yet
   style/               Art direction (the only place colours and looks are defined)
