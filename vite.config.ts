@@ -1,6 +1,85 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import type { RawWorld } from './src/world/data/format.ts';
+import { splitWorld } from './src/world/data/split.ts';
+import { validateWorld } from './src/world/data/validate.ts';
+
+const WORLD_SOURCE = resolve(import.meta.dirname, 'docs/world/world.json');
+
+/** The split world: file name → JSON text. */
+interface BuiltWorld {
+  files: Map<string, string>;
+  warnings: number;
+}
+
+const hash = (text: string, n = 10): string => createHash('sha256').update(text).digest('hex').slice(0, n);
+
+/** Validate docs/world/world.json and split it into /world/index.json plus one content-hashed file per place. */
+function buildWorld(log: (msg: string) => void): BuiltWorld {
+  const text = readFileSync(WORLD_SOURCE, 'utf8');
+  const raw = JSON.parse(text) as RawWorld;
+  const findings = validateWorld(raw);
+  const errors = findings.filter((f) => f.level === 'error');
+  const warnings = findings.filter((f) => f.level === 'warning');
+  for (const f of warnings) log(`[world] warning: ${f.where}: ${f.message}`);
+  if (errors.length) throw new Error(`docs/world/world.json has ${errors.length} error(s):\n${errors.map((f) => `  ${f.where}: ${f.message}`).join('\n')}`);
+
+  const { index, files } = splitWorld(raw, hash(text, 12));
+  const out = new Map<string, string>();
+  const places = index.places.map((h) => {
+    const body = JSON.stringify(files.get(h.id));
+    const file = `${h.id}.${hash(body)}.json`;
+    out.set(file, body);
+    return { ...h, file };
+  });
+  out.set('index.json', JSON.stringify({ ...index, places }));
+  log(`[world] world.json v${raw.meta.version}: ${raw.places.length} places, ${warnings.length} warning(s)`);
+  return { files: out, warnings: warnings.length };
+}
+
+function worldData(): Plugin {
+  let world: BuiltWorld | null = null;
+  const log = (msg: string): void => console.log(msg);
+  return {
+    name: 'world-data',
+    buildStart() {
+      if (process.env['VITEST']) return; // the tests validate world.json themselves
+      world = buildWorld(log);
+      this.addWatchFile(WORLD_SOURCE);
+    },
+    configureServer(server) {
+      server.watcher.add(WORLD_SOURCE);
+      server.watcher.on('change', (file) => {
+        if (resolve(file) !== WORLD_SOURCE) return;
+        try {
+          world = buildWorld(log);
+          server.ws.send({ type: 'full-reload' });
+        } catch (e) {
+          console.error(e instanceof Error ? e.message : e);
+        }
+      });
+      server.middlewares.use('/world/', (req, res, next) => {
+        world ??= buildWorld(log);
+        const name = (req.url ?? '').split('?')[0]!.replace(/^\//, '');
+        const body = world.files.get(name);
+        if (body === undefined) return next();
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.end(body);
+      });
+    },
+    generateBundle() {
+      if (!world) return;
+      for (const [name, source] of world.files) this.emitFile({ type: 'asset', fileName: `world/${name}`, source });
+    },
+  };
+}
 
 export default defineConfig({
+  plugins: [worldData()],
   build: {
     target: 'es2022',
     sourcemap: true,
