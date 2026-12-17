@@ -1,5 +1,14 @@
 # Architecture
 
+> **In transition (Phase 1 of the open world).** The 1:1 world (runtime warp,
+> time-lapse, baked tile pyramids, Sydney kit city, Blender landmarks, chart
+> from `chart.json`) was removed; the last state is tag `pre-open-world`
+> (commit `5f72047`). The world now comes from `docs/world/world.json`
+> (see `docs/world/MAP-SPEC.md`). Until the world loader lands, `Game` talks
+> to the land only through `src/world/WorldView.ts` and the game shows open
+> ocean. Sections below that mention the warp, islands, tiles or the chart
+> describe the old system and will be rewritten at the end of Phase 1.
+
 This document explains how Pacific Passage is put together and the rules that
 keep it maintainable. Update it whenever a structural decision changes.
 

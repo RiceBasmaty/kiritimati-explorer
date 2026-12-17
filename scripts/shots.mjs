@@ -7,12 +7,11 @@
  *   npm run shots                 # all presets, high quality
  *   npm run shots -- --quality=low
  *   npm run shots -- --only=boat-chase
- *   npm run shots -- --only=topdown-nf    # straight-down view of one place
  *
  * Note: headless Chromium usually renders on the CPU (SwiftShader), so frame
  * times here are far slower than a real GPU. Draw calls and triangles are exact.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -21,22 +20,7 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/
 const quality = args.quality ?? 'high';
 const width = Number(args.width ?? 1600);
 const height = Number(args.height ?? 900);
-const places = JSON.parse(await readFile(new URL('../src/data/places.json', import.meta.url), 'utf8')).places;
-const PRESETS = [
-  'sydney-harbour-wide',
-  'circular-quay-wide',
-  'opera-bridge-water',
-  'heads-exit',
-  'nav-chart',
-  'boat-chase',
-  'coast-top-down',
-  'ocean-horizon',
-  'island-approach',
-  'scale-check',
-  'topdown-fongafale',
-  // Straight-down view of every place (exact linear map of the sea-level plane).
-  ...places.map((p) => `topdown-${p.id}`),
-];
+const PRESETS = ['boat-chase', 'ocean-horizon'];
 const presets = args.only ? args.only.split(',') : PRESETS;
 const outDir = new URL('../shots/', import.meta.url);
 

@@ -29,14 +29,6 @@ async function boot(): Promise<void> {
     return;
   }
   const params = new URLSearchParams(location.search);
-  const gallery = params.get('gallery');
-  if (gallery) {
-    // Building gallery: a review page for a region's library and landmarks (dev and review tooling).
-    const { runGallery } = await import('./dev/gallery');
-    await runGallery(container, gallery, params);
-    document.body.classList.add('ready');
-    return;
-  }
   const shot = params.get('shot');
   const quality = params.get('quality') as QualityLevel['name'] | null;
   const game = new Game(container, { debug: params.has('debug') || params.has('perf'), skipTitle: !!shot, ...(quality ? { quality } : {}) });

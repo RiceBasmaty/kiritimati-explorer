@@ -7,7 +7,19 @@
 import * as THREE from 'three';
 import { stylisedMaterial } from '../style/materials';
 import { SEABED_LAYER } from './terrain';
-import type { NodeGrid } from '../world/placeData';
+
+/** A regular grid of terrain nodes: heights in metres and a land class per node. */
+export interface NodeGrid {
+  readonly x0: number;
+  readonly z0: number;
+  readonly cell: number;
+  readonly w: number;
+  readonly h: number;
+  /** Height at node (i, j). */
+  at(i: number, j: number): number;
+  /** Land class at a point in metres (same frame as x0/z0). */
+  classAt(x: number, z: number): number;
+}
 
 export type ColourFn = (x: number, z: number, h: number, slope: number, cls: number, out: THREE.Color) => THREE.Color;
 
