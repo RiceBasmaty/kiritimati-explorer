@@ -10,6 +10,7 @@ import type { Game } from '../core/Game';
 import type { CameraPose } from '../camera/ChaseCamera';
 import * as THREE from 'three';
 import { DEG } from '../core/math';
+import { showcasePreset } from './showcase';
 import { OpenWorld } from '../world/OpenWorld';
 
 interface Point {
@@ -115,9 +116,9 @@ function placePreset(game: Game, name: string): ShotPreset | null {
 }
 
 export async function runPhotoMode(game: Game, name: string): Promise<void> {
-  if (name.startsWith('place:') && game.world instanceof OpenWorld) {
+  if ((name.startsWith('place:') || name.startsWith('show:')) && game.world instanceof OpenWorld) {
     // Ground heights for the eye-level pose need the place loaded first.
-    const id = name.split(':')[1]!;
+    const id = name.startsWith('show:') ? ({ 'show:boat': 'norfolk', 'show:cars': 'nz', 'show:moped': 'tarawa' } as Record<string, string>)[name] ?? '' : name.split(':')[1]!;
     const s = game.world.spawnNear(id);
     // Move the boat first: the world streams around it every frame.
     if (s) {
@@ -126,7 +127,7 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
     }
     await game.world.settled();
   }
-  const preset = SHOT_PRESETS.find((p) => p.name === name) ?? placePreset(game, name);
+  const preset = SHOT_PRESETS.find((p) => p.name === name) ?? (name.startsWith('show:') ? await showcasePreset(game, name) : placePreset(game, name));
   if (!preset) throw new Error(`Unknown shot preset "${name}". Options: ${SHOT_PRESETS.map((p) => p.name).join(', ')}`);
   game.setHudVisible(preset.hud);
   game.boat.place(preset.boat.x, preset.boat.z, preset.boat.headingDeg * DEG);

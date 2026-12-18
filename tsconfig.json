@@ -23,7 +23,15 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@pkg/boat": [
+        "./src/types/boat-package.d.ts"
+      ],
+      "@pkg/vehicles": [
+        "./src/types/vehicles-package.d.ts"
+      ]
+    }
   },
   "include": [
     "src",

@@ -52,6 +52,8 @@ export interface GameOptions {
   skipTitle?: boolean;
   /** Force a quality level by name. */
   quality?: QualityLevel['name'];
+  /** Tone mapping for the colour comparison: ACES filmic (default) or neutral. */
+  tonemap?: 'aces' | 'neutral';
   /** Start off this place (world.json id), e.g. ?at=norfolk. Default: the voyage start at Sydney. */
   at?: string;
 }
@@ -111,6 +113,8 @@ export class Game {
   streamFocus: { x: number; z: number } | null = null;
   /** When set, replaces player input (photo mode, demos). */
   scriptedInput: BoatInput | null = null;
+  /** Extra per-frame updates (showcase models, tools), called before rendering. */
+  readonly onFrame: Array<(dt: number, camera: THREE.PerspectiveCamera) => void> = [];
   readonly stats: FrameStats = { frameMs: 16.7, drawCalls: 0, triangles: 0 };
   private readonly windSample: WindSample = { from: 0, strength: 1, dirX: 0, dirZ: 0 };
   /** Floating origin: the scene is rendered relative to this point (world metres). */
@@ -149,6 +153,7 @@ export class Game {
 
     this.chase = new ChaseCamera(this.renderer.domElement);
     this.post = new PostFX(this.renderer, this.scene, this.chase.camera, q);
+    if (opts.tonemap) this.post.setToneMapping(opts.tonemap);
 
     const ui = (this.ui = document.createElement('div'));
     ui.className = 'ui-root';
@@ -320,6 +325,8 @@ export class Game {
     // Shadows and seabed follow what the camera is looking at.
     const focus = this.chase.override ? new THREE.Vector3(this.chase.override.target.x, 0, this.chase.override.target.z) : pos;
     this.lighting.follow(focus);
+    this.lighting.followPlayer(pos.x, pos.y, pos.z);
+    for (const f of this.onFrame) f(dt, cam);
     this.culler.update(dt, this.chase.camera.position);
     // Floating origin: render everything relative to `origin` so float32 GPU maths
     // stays precise hundreds of kilometres from (0, 0). The simulation stays in world metres.

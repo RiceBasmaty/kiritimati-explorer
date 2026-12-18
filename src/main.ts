@@ -32,7 +32,8 @@ async function boot(): Promise<void> {
   const shot = params.get('shot');
   const quality = params.get('quality') as QualityLevel['name'] | null;
   const at = params.get('at');
-  const game = new Game(container, { debug: params.has('debug') || params.has('perf'), skipTitle: !!shot, ...(quality ? { quality } : {}), ...(at ? { at } : {}) });
+  const tonemap = params.get('tonemap') === 'neutral' ? 'neutral' : undefined;
+  const game = new Game(container, { debug: params.has('debug') || params.has('perf'), skipTitle: !!shot, ...(quality ? { quality } : {}), ...(at ? { at } : {}), ...(tonemap ? { tonemap } : {}) });
   if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
   await game.init();
   document.body.classList.add('ready');

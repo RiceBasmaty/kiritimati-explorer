@@ -80,6 +80,13 @@ function worldData(): Plugin {
 
 export default defineConfig({
   plugins: [worldData()],
+  // Delivered model packages, used as they are. Their types live in src/types/*-package.d.ts.
+  resolve: {
+    alias: {
+      '@pkg/boat': resolve(import.meta.dirname, 'src/packages/boat-for-game/boat/boat.js'),
+      '@pkg/vehicles': resolve(import.meta.dirname, 'src/packages/vehicles-for-game/vehicles/vehicles.js'),
+    },
+  },
   build: {
     target: 'es2022',
     sourcemap: true,

@@ -56,6 +56,11 @@ export class PostFX {
     this.composer.addPass(this.effectPass);
   }
 
+  /** ACES filmic (default) or Khronos PBR Neutral, for the colour comparison (?tonemap=neutral). */
+  setToneMapping(mode: 'aces' | 'neutral'): void {
+    this.toneMapping.mode = mode === 'neutral' ? ToneMappingMode.NEUTRAL : ToneMappingMode.ACES_FILMIC;
+  }
+
   setSize(w: number, h: number): void {
     this.composer.setSize(w, h, false);
   }
