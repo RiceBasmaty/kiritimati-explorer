@@ -17,6 +17,7 @@ import { globalUniforms } from '../style/materials';
 import { AFTERNOON, type TimeOfDay } from '../style/timeOfDay';
 import { DebugPanel } from '../ui/DebugPanel';
 import { Hud } from '../ui/Hud';
+import { Chart } from '../ui/Chart';
 import { TitleScreen } from '../ui/TitleScreen';
 import { Birds } from '../world/Birds';
 import { Ocean } from '../world/Ocean';
@@ -100,6 +101,7 @@ export class Game {
   private readonly ui: HTMLElement;
   private readonly hud: Hud;
   private readonly debug: DebugPanel;
+  private chart: Chart | null = null;
   private readonly loop: Loop;
 
   private time = 0;
@@ -178,6 +180,8 @@ export class Game {
     const spawn = (this.opts.at ? world.spawnNear(this.opts.at) : null) ?? fromRoute ?? { x: 0, z: 0, heading: Math.PI / 2 };
     this.boat.place(spawn.x, spawn.z, spawn.heading);
     this.recentre(spawn.x, spawn.z, true);
+    // Debug teleport: the boat jumps there (out of the vehicle first); the world streams in around it.
+    this.chart = new Chart(this.ui, world.index, world.coords, this.opts.debug ? (x, z) => this.teleport(x, z) : null);
     this.states.transition('SAILING');
     this.loop.start();
     if (this.opts.skipTitle) this.begin(false);
@@ -274,6 +278,7 @@ export class Game {
     if (changed) this.applyQuality(changed, 'auto');
 
     if (this.input.pressed('debug')) this.debug.toggle();
+    if (this.started && this.input.pressed('map')) this.chart?.toggle(this.playerPose());
     if (this.input.pressed('zoomIn')) this.chase.zoom(-1);
     if (this.input.pressed('zoomOut')) this.chase.zoom(1);
     if (this.started && this.input.pressed('interact')) this.switchVehicle();
@@ -340,6 +345,7 @@ export class Game {
       this.updateShoreHint(dt);
     }
     this.updateDebug(dt);
+    this.chart?.update(this.playerPose());
     this.input.endFrame();
   }
 
@@ -489,6 +495,20 @@ export class Game {
   }
 
   /** Move the render origin when the boat is far from it (snapped, so it changes rarely). */
+  private playerPose(): { x: number; z: number; heading: number } {
+    const car = this.vehicle === 'car';
+    const p = car ? this.car.renderPosition : this.boat.renderPosition;
+    return { x: p.x, z: p.z, heading: car ? this.car.renderHeading : this.boat.renderHeading };
+  }
+
+  /** Debug: move the boat to a world point (leaving any vehicle behind). */
+  teleport(x: number, z: number): void {
+    if (this.vehicle === 'car') this.board();
+    this.boat.place(x, z, this.boat.state.heading);
+    this.recentre(x, z, true);
+    this.chase.snap();
+  }
+
   private recentre(x: number, z: number, force = false): void {
     if (!force && Math.hypot(x - this.origin.x, z - this.origin.z) < WORLD.ORIGIN_RECENTRE) return;
     this.origin.x = Math.round(x / WORLD.ORIGIN_SNAP) * WORLD.ORIGIN_SNAP;
