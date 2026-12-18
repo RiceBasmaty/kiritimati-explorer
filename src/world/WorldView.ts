@@ -35,6 +35,8 @@ export interface WorldView {
   waterAt(x: number, z: number): WaterHere | undefined;
   /** The place a point is in or off, and its nearest stop (for the HUD), or null far out at sea. */
   whereIs(x: number, z: number): WhereIs | null;
+  /** Ground surface class at a world point (terrain/PlaceTerrain `Surface`), undefined where nothing is loaded. */
+  surfaceAt(x: number, z: number): number | undefined;
   /** Is the point on a main road (smoother, faster)? */
   onRoad(x: number, z: number): boolean;
   /** Heading of the nearest road at the point (radians, 0 = north), or null when off-road. */
@@ -66,6 +68,9 @@ export class EmptyWorld implements WorldView {
   }
   whereIs(): WhereIs | null {
     return null;
+  }
+  surfaceAt(): number | undefined {
+    return undefined;
   }
   onRoad(): boolean {
     return false;

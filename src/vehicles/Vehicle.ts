@@ -138,6 +138,26 @@ export class Vehicle {
     m.updateDetail(camera);
   }
 
+  /**
+   * Tyre contact points in world metres at the rendered pose (for effects), with the tyre width,
+   * ground speed along the vehicle and sideways slip.
+   */
+  wheelPoints(): Array<{ x: number; z: number; width: number; speed: number; slip: number; dirX: number; dirZ: number }> {
+    const m = this.model;
+    if (!m) return [];
+    const h = this.renderHeading;
+    const ry = packageRotation(h);
+    const c = Math.cos(ry), sn = Math.sin(ry);
+    const s = this.state;
+    const speed = Math.abs(this.forwardSpeed);
+    // Right is (cos h, sin h) in our frame; slip is the sideways part of the velocity.
+    const slip = Math.abs(s.vx * Math.cos(h) + s.vz * Math.sin(h));
+    const sign = this.forwardSpeed < 0 ? -1 : 1;
+    const dirX = Math.sin(h) * sign, dirZ = -Math.cos(h) * sign;
+    const p = this.renderPosition;
+    return wheelContacts(m.info).map(([lx, lz]) => ({ x: p.x + lx * c + lz * sn, z: p.z - lx * sn + lz * c, width: m.info.wheelWidth, speed, slip, dirX, dirZ }));
+  }
+
   dispose(): void {
     this.model?.object.removeFromParent();
   }

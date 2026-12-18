@@ -164,6 +164,11 @@ export class OpenWorld implements WorldView {
     return w ? { level: w.level, kind: w.kind } : undefined;
   }
 
+  surfaceAt(x: number, z: number): Surface | undefined {
+    const a = this.at(x, z);
+    return a ? a.p.terrain.sample(a.lx, a.ly).surface : undefined;
+  }
+
   /** Within this distance of a place's coast, the HUD names the place (m). */
   private static readonly NEAR_PLACE = 1500;
 

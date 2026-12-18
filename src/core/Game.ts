@@ -9,6 +9,7 @@ import { Boat } from '../boat/Boat';
 import { type BoatInput, pointOfSail, sailEfficiency, trueWindAngle } from '../boat/BoatPhysics';
 import { BOAT_CAMERA, CAR_CAMERA, ChaseCamera, FOOT_CAMERA } from '../camera/ChaseCamera';
 import { type CarInput, type CarWorld, isLand } from '../car/CarPhysics';
+import { DriveFX } from '../fx/DriveFX';
 import { Walker } from '../player/Walker';
 import type { WalkerWorld } from '../player/WalkerPhysics';
 import { Vehicle } from '../vehicles/Vehicle';
@@ -94,6 +95,8 @@ export class Game {
   driving: Vehicle | null = null;
   /** What the player controls. The boat and vehicles wait where they were left. */
   mode: Mode = 'boat';
+  /** Dust, spray, splashes and tyre tracks. */
+  readonly fx = new DriveFX();
   /** Places whose harbour vehicles are out. */
   private readonly harbours = new Set<string>();
   /** When set, replaces player driving input (photo mode). */
@@ -172,6 +175,7 @@ export class Game {
     this.boat = new Boat();
     this.boat.addTo(this.scene);
     this.walker.addTo(this.scene);
+    this.fx.addTo(this.scene);
 
     this.chase = new ChaseCamera(this.renderer.domElement);
     this.post = new PostFX(this.renderer, this.scene, this.chase.camera, q);
@@ -245,6 +249,7 @@ export class Game {
     this.sky.setCloudLayers(level.cloudLayers);
     this.seabed.setResolution(level.seabedResolution);
     this.culler.factor = level.detailDistance;
+    this.fx.amount = Math.min(1, level.detailDistance);
     if (this.world instanceof OpenWorld) this.world.vegetation.detail = level.detailDistance;
     this.post.setQuality(level);
     this.onResize();
@@ -346,6 +351,12 @@ export class Game {
     for (const v of this.vehicles) v.render(v === this.driving ? alpha : 1, dt, ground, this.chase.camera);
     if (this.mode === 'drive' && this.driving) {
       const v = this.driving;
+      v.wheelPoints().forEach((w, i) => {
+        const g = this.world.groundAt(w.x, w.z);
+        if (g === undefined) return;
+        const depth = Math.max(0, (this.world.waterAt(w.x, w.z)?.level ?? -1e9) - g);
+        this.fx.wheel(`${v.spec.id}:${i}`, { ...w, y: g, depth, surface: this.world.surfaceAt(w.x, w.z) }, dt, ground);
+      });
       this.chase.update(dt, pos, v.renderHeading, v.state.vx, v.state.vz, v.roll * 0.5, floor);
     } else if (this.mode === 'foot') {
       this.walker.render(alpha, dt, ground);
@@ -355,6 +366,7 @@ export class Game {
       this.chase.update(dt, pos, this.boat.renderHeading, this.boat.state.vx, this.boat.state.vz, this.boat.roll, heightAt);
     }
     this.boat.updateDetail(this.chase.camera);
+    this.fx.update(dt);
     const cam = this.chase.camera;
     this.sky.update(cam, dt, this.windSample.dirX, this.windSample.dirZ, this.windSample.strength);
     this.world.update(dt, this.time, this.streamFocus?.x ?? pos.x, this.streamFocus?.z ?? pos.z);
@@ -512,6 +524,7 @@ export class Game {
     const tries: Array<[number, number]> = [[-rx * (half + 0.8), -rz * (half + 0.8)], [rx * (half + 0.8), rz * (half + 0.8)], [-fx * 4, -fz * 4]];
     const out = tries.map(([dx, dz]) => ({ x: s.x + dx, z: s.z + dz })).find((q) => this.canStand(q.x, q.z)) ?? { x: s.x + tries[0]![0], z: s.z + tries[0]![1] };
     v.setDriven(false);
+    this.fx.release(`${v.spec.id}:`);
     this.walkAt(out.x, out.z, s.heading);
   }
 
@@ -812,6 +825,7 @@ export class Game {
     this.world.dispose();
     this.boat.dispose();
     for (const v of this.vehicles) v.dispose();
+    this.fx.dispose();
     this.walker.dispose();
     this.birds.dispose();
     this.ocean.dispose();
