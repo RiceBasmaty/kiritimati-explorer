@@ -81,8 +81,9 @@ function placePreset(game: Game, name: string): ShotPreset | null {
     const box = arg ? arg.split(',').map(Number) : p.bounds;
     const [x0, y0, x1, y1] = box as [number, number, number, number];
     const cx = p.x + (x0 + x1) / 2, cz = p.y + (y0 + y1) / 2;
-    const span = Math.max(x1 - x0, ((y1 - y0) * 16) / 9) * 1.08;
-    const hgt = span / 2 / Math.tan((25 * Math.PI) / 180);
+    // Vertical field of view 50°, 16:9 frame: fit the box's height, or its width.
+    const tall = Math.max(y1 - y0, ((x1 - x0) * 9) / 16) * 1.08;
+    const hgt = tall / 2 / Math.tan((25 * Math.PI) / 180);
     return {
       name,
       description: `${p.name} from above`,
@@ -151,7 +152,8 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
     game.scene.fog.near = 1e5;
     game.scene.fog.far = 2e5;
     // The ocean grid follows the boat and is sized for chase views; cover the whole frame.
-    game.ocean.mesh.scale.setScalar(2.5);
+    const camY = preset.camera.kind === 'fixed' ? preset.camera.position.y : 0;
+    game.ocean.mesh.scale.setScalar(Math.max(2.5, camY / 1200));
     game.seabed.setSize(Math.max(4000, (preset.camera.kind === 'fixed' ? preset.camera.position.y : 0) * 1.2));
     game.lighting.setShadowMapSize(0);
     game.culler.factor = 100;

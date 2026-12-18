@@ -20,15 +20,20 @@ import { PlaceTerrain, Surface } from './terrain/PlaceTerrain';
 import type { WorkerIn, WorkerOut } from './terrain/terrain.worker';
 import type { ShelteredRegion, WorldView } from './WorldView';
 
-/** Tiles are this many metres square, aligned to the place origin. */
+/** The smallest tile, in metres, aligned to the place origin. */
 export const TILE = 256;
-/** Node spacing by distance from the player to the tile (metres). */
-const LODS: ReadonlyArray<readonly [number, number]> = [
-  [160, 2],
-  [480, 4],
-  [1100, 8],
-  [2400, 16],
-  [Infinity, 32],
+/** Root quadtree blocks: tiles are this size far away and split towards the player. */
+const ROOT = 2048;
+/**
+ * Detail by distance from the player to a tile (metres): node spacing, and the largest
+ * tile that may carry it (64 nodes across from 8 m up, so far ground costs few draw calls).
+ */
+const LODS: ReadonlyArray<readonly [number, number, number]> = [
+  [160, 2, 256],
+  [480, 4, 256],
+  [1100, 8, 512],
+  [2400, 16, 1024],
+  [Infinity, 32, 2048],
 ];
 /** Places whose coast is nearer than this are streamed in (at most MAX_PLACES of them). */
 const LOAD_WITHIN = 3000;
@@ -36,15 +41,16 @@ const UNLOAD_BEYOND = 4200;
 const MAX_PLACES = 2;
 const MAX_IN_FLIGHT = 3;
 
+/** One quadtree leaf at one detail: key "size:x0:y0:step". */
 interface Tile {
   key: string;
-  /** Place-local corner. */
+  /** Place-local corner and size. */
   x0: number;
   y0: number;
-  shown: number;
-  pending: number;
+  size: number;
+  step: number;
+  state: 'pending' | 'ready';
   mesh: THREE.Mesh | null;
-  empty: boolean;
 }
 
 interface LoadedPlace {
@@ -52,7 +58,14 @@ interface LoadedPlace {
   file: PlaceFile;
   terrain: PlaceTerrain;
   group: THREE.Group;
-  tiles: Tile[];
+  /** Every tile built or being built, by key. */
+  tiles: Map<string, Tile>;
+  /** Keys of the leaves the player's position wants, from the last schedule. */
+  wanted: Set<string>;
+  /** Root blocks that touch the place (place-local corners). */
+  roots: Array<[number, number]>;
+  /** Blocks ("size:x0:y0") known to be all deep water: never built again. */
+  empty: Set<string>;
   colliders: Collider[];
   ready: boolean;
 }
@@ -194,19 +207,18 @@ export class OpenWorld implements WorldView {
       group.position.set(header.x, 0, header.y);
       for (const lake of lakeMeshes(terrain)) group.add(lake);
       this.root.add(group);
-      const tiles: Tile[] = [];
+      const roots: Array<[number, number]> = [];
       const [x0, y0, x1, y1] = header.bounds;
       const margin = 48;
-      for (let ty = Math.floor((y0 - margin) / TILE) * TILE; ty < y1 + margin; ty += TILE)
-        for (let tx = Math.floor((x0 - margin) / TILE) * TILE; tx < x1 + margin; tx += TILE)
-          tiles.push({ key: `${tx},${ty}`, x0: tx, y0: ty, shown: 0, pending: 0, mesh: null, empty: false });
+      for (let ty = Math.floor((y0 - margin) / ROOT) * ROOT; ty < y1 + margin; ty += ROOT)
+        for (let tx = Math.floor((x0 - margin) / ROOT) * ROOT; tx < x1 + margin; tx += ROOT) roots.push([tx, ty]);
       const colliders = file.land.map((poly) => {
         const r = poly[0]!;
         const pts: Array<[number, number]> = [];
         for (let i = 0; i < r.length; i += 2) pts.push([r[i]!, r[i + 1]!]);
         return polygonCollider(pts, header.x, header.y);
       });
-      this.loaded.set(id, { header, file, terrain, group, tiles, colliders, ready: false });
+      this.loaded.set(id, { header, file, terrain, group, tiles: new Map(), wanted: new Set(), roots, empty: new Set(), colliders, ready: false });
       this.refreshDerived();
     })()
       .catch((err: unknown) => console.error(err))
@@ -217,7 +229,7 @@ export class OpenWorld implements WorldView {
   private unload(id: string): void {
     const p = this.loaded.get(id);
     if (!p) return;
-    for (const t of p.tiles) t.mesh?.geometry.dispose();
+    for (const t of p.tiles.values()) t.mesh?.geometry.dispose();
     p.group.traverse((o) => {
       if (o instanceof THREE.Mesh && o.material !== stylisedMaterial && o.material !== ROAD_MATERIAL) (o.material as THREE.Material).dispose();
       if (o instanceof THREE.Mesh) o.geometry.dispose();
@@ -236,34 +248,80 @@ export class OpenWorld implements WorldView {
     this.sheltered = [...this.loaded.values()].filter((p) => p.header.kind === 'atoll').map((p) => ({ x: p.header.x, z: p.header.y, radius: p.header.size * 0.5 }));
   }
 
-  private lodFor(p: LoadedPlace, t: Tile): number {
+  /** The quadtree leaves the player's position wants for a place. */
+  private desired(p: LoadedPlace): Tile[] {
     const px = this.player.x - p.header.x, pz = this.player.z - p.header.y;
-    const dx = Math.max(t.x0 - px, 0, px - (t.x0 + TILE)), dz = Math.max(t.y0 - pz, 0, pz - (t.y0 + TILE));
-    const d = Math.hypot(dx, dz);
-    return LODS.find(([r]) => d < r)![1];
+    const [bx0, by0, bx1, by1] = p.header.bounds;
+    const margin = 48;
+    const out: Tile[] = [];
+    const visit = (x0: number, y0: number, size: number): void => {
+      // Skip blocks that do not reach the place (plus its shelf), or are all deep water.
+      if (x0 > bx1 + margin || x0 + size < bx0 - margin || y0 > by1 + margin || y0 + size < by0 - margin) return;
+      const block = `${size}:${x0}:${y0}`;
+      if (p.empty.has(block)) return;
+      const dx = Math.max(x0 - px, 0, px - (x0 + size)), dz = Math.max(y0 - pz, 0, pz - (y0 + size));
+      const [, step, maxSize] = LODS.find(([r]) => Math.hypot(dx, dz) < r)!;
+      if (size > maxSize) {
+        const h = size / 2;
+        visit(x0, y0, h);
+        visit(x0 + h, y0, h);
+        visit(x0, y0 + h, h);
+        visit(x0 + h, y0 + h, h);
+        return;
+      }
+      out.push({ key: `${block}:${step}`, x0, y0, size, step, state: 'pending', mesh: null });
+    };
+    for (const [x, y] of p.roots) visit(x, y, ROOT);
+    return out;
   }
 
-  /** Ask the worker for the tiles whose detail is most out of date, nearest first. */
+  /** Bring every loaded place's tiles towards what the player's position wants, nearest first. */
   private schedule(): void {
-    if (this.inFlight >= MAX_IN_FLIGHT) return;
-    const todo: Array<{ p: LoadedPlace; t: Tile; step: number; prio: number }> = [];
-    for (const p of this.loaded.values())
-      for (const t of p.tiles) {
-        if (t.pending || t.empty) continue;
-        const step = this.lodFor(p, t);
-        if (step === t.shown) continue;
-        // Unbuilt tiles first (no holes), then the finest wanted detail.
-        todo.push({ p, t, step, prio: (t.shown ? 1000 : 0) + step });
+    const todo: Array<{ p: LoadedPlace; t: Tile; d: number; covered: boolean }> = [];
+    for (const p of this.loaded.values()) {
+      const want = this.desired(p);
+      p.wanted = new Set(want.map((t) => t.key));
+      const px = this.player.x - p.header.x, pz = this.player.z - p.header.y;
+      for (const t of want) {
+        if (p.tiles.has(t.key)) continue;
+        todo.push({ p, t, d: Math.hypot(t.x0 + t.size / 2 - px, t.y0 + t.size / 2 - pz), covered: this.covered(p, t) });
       }
-    todo.sort((a, b) => a.prio - b.prio);
-    for (const { p, t, step } of todo) {
-      if (this.inFlight >= MAX_IN_FLIGHT) break;
-      // First build of a tile: coarse, fast, so the place appears at once; detail follows.
-      const s = t.shown === 0 ? Math.max(step, 16) : step;
-      t.pending = s;
-      this.inFlight++;
-      this.worker.postMessage({ type: 'tile', id: p.header.id, key: t.key, req: { x0: t.x0, y0: t.y0, size: TILE, step: s } } satisfies WorkerIn);
+      this.retire(p);
     }
+    // Ground with nothing drawn on it yet first (no holes), then the nearest.
+    todo.sort((a, b) => Number(a.covered) - Number(b.covered) || a.d - b.d);
+    for (const { p, t } of todo) {
+      if (this.inFlight >= MAX_IN_FLIGHT) break;
+      p.tiles.set(t.key, t);
+      this.inFlight++;
+      this.worker.postMessage({ type: 'tile', id: p.header.id, key: t.key, req: { x0: t.x0, y0: t.y0, size: t.size, step: t.step } } satisfies WorkerIn);
+    }
+  }
+
+  /** Is a ready tile already drawing some of this tile's ground? */
+  private covered(p: LoadedPlace, t: Tile): boolean {
+    for (const o of p.tiles.values()) if (o.state === 'ready' && overlaps(o, t)) return true;
+    return false;
+  }
+
+  /**
+   * Drop tiles nobody wants any more, but only once the wanted tiles over their ground are
+   * ready: the old detail stays on screen until the new one replaces it.
+   */
+  private retire(p: LoadedPlace): void {
+    const notReady = [...p.wanted].filter((k) => p.tiles.get(k)?.state !== 'ready').map(parseKey);
+    let changed = false;
+    for (const [k, t] of p.tiles) {
+      if (p.wanted.has(k) || t.state === 'pending') continue;
+      if (notReady.some((w) => !p.empty.has(`${w.size}:${w.x0}:${w.y0}`) && overlaps(w, t))) continue;
+      if (t.mesh) {
+        t.mesh.geometry.dispose();
+        p.group.remove(t.mesh);
+      }
+      p.tiles.delete(k);
+      changed = true;
+    }
+    if (changed) this.opts.onChange?.();
   }
 
   private onTile(m: WorkerOut): void {
@@ -285,16 +343,9 @@ export class OpenWorld implements WorldView {
     this.buildMs.push(m.ms);
     if (this.buildMs.length > 30) this.buildMs.shift();
     const p = this.loaded.get(m.id);
-    const t = p?.tiles.find((x) => x.key === m.key);
+    const t = p?.tiles.get(m.key);
     if (p && t) {
-      const step = t.pending;
-      t.pending = 0;
-      t.shown = step;
-      if (t.mesh) {
-        t.mesh.geometry.dispose();
-        p.group.remove(t.mesh);
-        t.mesh = null;
-      }
+      t.state = 'ready';
       if (m.positions.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
@@ -302,18 +353,21 @@ export class OpenWorld implements WorldView {
         g.setAttribute('color', new THREE.BufferAttribute(m.colors, 3));
         g.computeBoundingSphere();
         const mesh = new THREE.Mesh(g, stylisedMaterial);
-        mesh.name = `tile:${m.id}:${m.key}:${step}`;
+        mesh.name = `tile:${m.id}:${m.key}`;
         mesh.receiveShadow = true;
         mesh.layers.enable(SEABED_LAYER);
         mesh.matrixAutoUpdate = false;
         p.group.add(mesh);
         mesh.updateMatrixWorld(true);
         t.mesh = mesh;
-      } else if (m.maxH < -11.5) t.empty = true;
-      if (!p.ready && p.tiles.every((x) => x.shown || x.empty)) {
+      } else if (m.maxH < -11.5 && p.terrain.coast.dist(t.x0 + t.size / 2, t.y0 + t.size / 2, t.size) >= t.size * 0.71 + 8) {
+        // Deep water, and no coast anywhere in the block (an islet could hide between nodes).
+        p.empty.add(`${t.size}:${t.x0}:${t.y0}`);
+      }
+      if (!p.ready && this.placeSettled(p)) {
         p.ready = true;
-        const s = this.silhouettes.get(m.id);
-        if (s) s.visible = false;
+        const sil = this.silhouettes.get(m.id);
+        if (sil) sil.visible = false;
       }
       this.opts.onChange?.();
     }
@@ -321,10 +375,23 @@ export class OpenWorld implements WorldView {
     this.checkSettled();
   }
 
+  /** All wanted tiles of a place are ready (or known empty). */
+  private placeSettled(p: LoadedPlace): boolean {
+    for (const k of p.wanted) {
+      const w = parseKey(k);
+      if (p.tiles.get(k)?.state !== 'ready' && !p.empty.has(`${w.size}:${w.x0}:${w.y0}`)) return false;
+    }
+    return true;
+  }
+
   /** Everything requested so far is built at the detail the player's position wants. */
   private isSettled(): boolean {
     if (this.loading.size || this.inFlight) return false;
-    for (const p of this.loaded.values()) for (const t of p.tiles) if (!t.empty && this.lodFor(p, t) !== t.shown) return false;
+    for (const p of this.loaded.values()) {
+      if (!this.placeSettled(p)) return false;
+      // Old tiles still waiting to be retired would overlap the new ones.
+      for (const k of p.tiles.keys()) if (!p.wanted.has(k)) return false;
+    }
     return true;
   }
 
@@ -375,7 +442,7 @@ export class OpenWorld implements WorldView {
   stats(): { places: number; tiles: number; triangles: number; pending: number } {
     let tiles = 0, tris = 0;
     for (const p of this.loaded.values())
-      for (const t of p.tiles)
+      for (const t of p.tiles.values())
         if (t.mesh) {
           tiles++;
           tris += t.mesh.geometry.getAttribute('position').count / 3;
@@ -392,6 +459,15 @@ export class OpenWorld implements WorldView {
     this.root.removeFromParent();
     this.worker.terminate();
   }
+}
+
+function parseKey(k: string): { x0: number; y0: number; size: number } {
+  const [size, x0, y0] = k.split(':').map(Number) as [number, number, number];
+  return { x0, y0, size };
+}
+
+function overlaps(a: { x0: number; y0: number; size: number }, b: { x0: number; y0: number; size: number }): boolean {
+  return a.x0 < b.x0 + b.size && b.x0 < a.x0 + a.size && a.y0 < b.y0 + b.size && b.y0 < a.y0 + a.size;
 }
 
 function insideLagoon(r: ArrayLike<number>, x: number, y: number): boolean {
