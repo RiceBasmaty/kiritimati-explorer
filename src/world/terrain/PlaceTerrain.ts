@@ -202,11 +202,13 @@ export class PlaceTerrain {
     if (this.lagoon?.inside(x, y)) {
       // DESIGN: lagoons are shallow and sandy, 1–4 m.
       const toReef = this.lagoon.dist(x, y, 400);
-      return -Math.min(4, 0.8 + Math.min(d, toReef) * 0.05);
+      return -Math.min(4, 0.5 + Math.min(d, toReef) * 0.05);
     }
-    // DESIGN: a short shelf, then a steady drop; atolls fall away fast outside the reef.
+    // DESIGN: a short shelf, then a steady drop; atolls fall away fast outside the reef. Where
+    // an atoll's lagoon is open to the sea, the reef runs on under water along the lagoon ring.
     const k = this.header.kind === 'atoll' ? 0.35 : 0.12;
-    return -Math.min(40, 0.5 + d * k);
+    const reef = this.lagoon ? this.lagoon.dist(x, y, d) : d;
+    return -Math.min(40, 0.5 + Math.min(d, reef) * k);
   }
 
   private buildProfile(line: number[]): RoadProfile {
@@ -319,6 +321,25 @@ export class PlaceTerrain {
     else if (coast < this.profile.beach && h < 1.6) surface = Surface.Beach;
     else surface = Surface.Grass;
     return lake !== undefined ? { h, coast, surface, lake } : { h, coast, surface };
+  }
+
+  /** Heading (0 = north, clockwise) of the nearest main road within `max` metres, or null. */
+  roadHeading(x: number, y: number, max = ROAD_HALF_WIDTH + 2): number | null {
+    if (this.mainRoads.empty || this.mainRoads.dist(x, y, max) >= max) return null;
+    let best = max, heading: number | null = null;
+    for (const r of this.roads) {
+      const l = r.line;
+      for (let i = 2; i < l.length; i += 2) {
+        const ax = l[i - 2]!, ay = l[i - 1]!, bx = l[i]!, by = l[i + 1]!;
+        if (x < Math.min(ax, bx) - max || x > Math.max(ax, bx) + max || y < Math.min(ay, by) - max || y > Math.max(ay, by) + max) continue;
+        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+        let t = L2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / L2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const d = Math.hypot(x - ax - t * dx, y - ay - t * dy);
+        if (d < best) [best, heading] = [d, Math.atan2(dx, -dy)];
+      }
+    }
+    return heading;
   }
 
   height(x: number, y: number): number {

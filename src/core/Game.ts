@@ -22,6 +22,8 @@ import { Birds } from '../world/Birds';
 import { Ocean } from '../world/Ocean';
 import { type Collider, resolveCircleAgainst } from '../world/colliders';
 import { EmptyWorld, type WorldView } from '../world/WorldView';
+import { OpenWorld } from '../world/OpenWorld';
+import { formatLatLon } from '../world/coords';
 import { unverifiedFacts } from '../data/places';
 import { settings } from './Settings';
 import { SeabedMap } from '../world/SeabedMap';
@@ -49,6 +51,8 @@ export interface GameOptions {
   skipTitle?: boolean;
   /** Force a quality level by name. */
   quality?: QualityLevel['name'];
+  /** Start off this place (world.json id), e.g. ?at=norfolk. Default: the voyage start at Sydney. */
+  at?: string;
 }
 
 export interface FrameStats {
@@ -101,6 +105,8 @@ export class Game {
   private time = 0;
   private started = false;
   private swell = 1;
+  /** When set, the world streams around this point instead of the player (photo mode). */
+  streamFocus: { x: number; z: number } | null = null;
   /** When set, replaces player input (photo mode, demos). */
   scriptedInput: BoatInput | null = null;
   readonly stats: FrameStats = { frameMs: 16.7, drawCalls: 0, triangles: 0 };
@@ -164,8 +170,12 @@ export class Game {
   }
 
   async init(): Promise<void> {
-    // Open water at the world origin until the world loader provides a start point.
-    const spawn = { x: 0, z: 0, heading: Math.PI / 2 };
+    const world = await OpenWorld.load(this.scene, { onChange: () => this.seabed.invalidate() });
+    this.world = world;
+    // Start where the voyage starts (the timed sailing route), or off a chosen place.
+    const route = world.index.testRoutes.find((r) => r.mode === 'boat')?.path;
+    const fromRoute = route && route.length > 1 ? { x: route[0]![0], z: route[0]![1], heading: Math.atan2(route[1]![0] - route[0]![0], -(route[1]![1] - route[0]![1])) } : null;
+    const spawn = (this.opts.at ? world.spawnNear(this.opts.at) : null) ?? fromRoute ?? { x: 0, z: 0, heading: Math.PI / 2 };
     this.boat.place(spawn.x, spawn.z, spawn.heading);
     this.recentre(spawn.x, spawn.z, true);
     this.states.transition('SAILING');
@@ -299,7 +309,7 @@ export class Game {
     }
     const cam = this.chase.camera;
     this.sky.update(cam, dt, this.windSample.dirX, this.windSample.dirZ, this.windSample.strength);
-    this.world.update(dt, this.time, pos.x, pos.z);
+    this.world.update(dt, this.time, this.streamFocus?.x ?? pos.x, this.streamFocus?.z ?? pos.z);
     this.birds.update(dt, pos.x, pos.z, this.world.loadedCentres());
 
     // Shadows and seabed follow what the camera is looking at.
@@ -533,8 +543,19 @@ export class Game {
         ['twa', deg(trueWindAngle(s.heading, this.windSample.from))],
         ['swell', this.swell.toFixed(2)],
         ['places', this.world.loadedIds().join(', ') || '-'],
+        ...(this.world instanceof OpenWorld ? this.openWorldLines(this.world, s.x, s.z) : []),
       ],
     });
+  }
+
+  private openWorldLines(w: OpenWorld, x: number, z: number): Array<[string, string]> {
+    const st = w.stats();
+    const ms = w.buildMs.length ? w.buildMs.reduce((a, b) => a + b, 0) / w.buildMs.length : 0;
+    const real = w.coords.gameToReal(x, z);
+    return [
+      ['tiles', `${st.tiles} · ${(st.triangles / 1000).toFixed(0)}k tris · ${st.pending} building · ${ms.toFixed(0)} ms`],
+      ['lat/lon', formatLatLon(real)],
+    ];
   }
 
   dispose(): void {

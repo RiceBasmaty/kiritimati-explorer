@@ -10,6 +10,7 @@ import type { Game } from '../core/Game';
 import type { CameraPose } from '../camera/ChaseCamera';
 import * as THREE from 'three';
 import { DEG } from '../core/math';
+import { OpenWorld } from '../world/OpenWorld';
 
 interface Point {
   x: number;
@@ -61,8 +62,70 @@ export function fixedCamera(position: Point, target: Point, fov = 50): ShotPrese
   return { kind: 'fixed', position, target, fov };
 }
 
+/**
+ * Presets at places, built from world.json at run time:
+ * - `place:<id>:top[:x0,y0,x1,y1]` straight down over the place (or a place-local box), no fog;
+ * - `place:<id>:eye[:<stop name>]` standing at a stop (default the first), eyes 1.7 m above the
+ *   ground, looking towards the place's centre or, from the centre, along the land.
+ */
+function placePreset(game: Game, name: string): ShotPreset | null {
+  const m = /^place:([a-z]+):(top|eye)(?::(.+))?$/.exec(name);
+  const w = game.world;
+  if (!m || !(w instanceof OpenWorld)) return null;
+  const [, id, kind, arg] = m;
+  const p = w.place(id!);
+  if (!p) throw new Error(`No place "${id}" in world.json`);
+  const spawn = w.spawnNear(p.id) ?? { x: p.x, z: p.y, heading: 0 };
+  const boat = { x: spawn.x, z: spawn.z, headingDeg: (spawn.heading / Math.PI) * 180, sail: 0 };
+  if (kind === 'top') {
+    const box = arg ? arg.split(',').map(Number) : p.bounds;
+    const [x0, y0, x1, y1] = box as [number, number, number, number];
+    const cx = p.x + (x0 + x1) / 2, cz = p.y + (y0 + y1) / 2;
+    const span = Math.max(x1 - x0, ((y1 - y0) * 16) / 9) * 1.08;
+    const hgt = span / 2 / Math.tan((25 * Math.PI) / 180);
+    return {
+      name,
+      description: `${p.name} from above`,
+      boat,
+      simulate: 1,
+      camera: { kind: 'fixed', position: { x: cx, y: hgt, z: cz }, target: { x: cx, y: 0, z: cz }, fov: 50, up: { x: 0, y: 0, z: -1 }, far: hgt * 2 },
+      hud: false,
+      noFog: true,
+    };
+  }
+  const stop = (arg ? p.stops.find((s) => s.name === decodeURIComponent(arg)) : p.stops[0]) ?? p.stops[0]!;
+  const sx = p.x + stop.x, sz = p.y + stop.y;
+  // Face the highest peak (or the middle of the place, or along the land from the middle).
+  const peaks = w.placeTerrain(p.id)?.file.peaks ?? [];
+  const top = peaks.reduce<(typeof peaks)[number] | null>((a, b) => (!a || b.gameM > a.gameM ? b : a), null);
+  let tx = top ? p.x + top.x : p.x, tz = top ? p.y + top.y : p.y;
+  if (Math.hypot(tx - sx, tz - sz) < 120) [tx, tz] = [sx + 300, sz];
+  const dir = Math.hypot(tx - sx, tz - sz);
+  const lx = sx + ((tx - sx) / dir) * 250, lz = sz + ((tz - sz) / dir) * 250;
+  const gy = (x: number, z: number): number => Math.max(0, w.groundAt(x, z) ?? 0);
+  return {
+    name,
+    description: `${p.name}, standing at ${stop.name}`,
+    boat,
+    simulate: 1,
+    camera: { kind: 'fixed', position: { x: sx, y: gy(sx, sz) + 1.7, z: sz }, target: { x: lx, y: gy(lx, lz) + 1.7, z: lz }, fov: 60 },
+    hud: false,
+  };
+}
+
 export async function runPhotoMode(game: Game, name: string): Promise<void> {
-  const preset = SHOT_PRESETS.find((p) => p.name === name);
+  if (name.startsWith('place:') && game.world instanceof OpenWorld) {
+    // Ground heights for the eye-level pose need the place loaded first.
+    const id = name.split(':')[1]!;
+    const s = game.world.spawnNear(id);
+    // Move the boat first: the world streams around it every frame.
+    if (s) {
+      game.boat.place(s.x, s.z, s.heading);
+      game.world.update(1, 0, s.x, s.z);
+    }
+    await game.world.settled();
+  }
+  const preset = SHOT_PRESETS.find((p) => p.name === name) ?? placePreset(game, name);
   if (!preset) throw new Error(`Unknown shot preset "${name}". Options: ${SHOT_PRESETS.map((p) => p.name).join(', ')}`);
   game.setHudVisible(preset.hud);
   game.boat.place(preset.boat.x, preset.boat.z, preset.boat.headingDeg * DEG);
@@ -70,10 +133,16 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
   game.scriptedInput = { steer: 0, sail: 0 };
 
   // Stream in what the shot needs before simulating, so collisions and seabed exist.
-  if (preset.camera.kind === 'fixed') game.world.update(0, 0, preset.camera.target.x, preset.camera.target.z);
-  game.world.update(0, 0, preset.boat.x, preset.boat.z);
+  // The world streams around the player: for an eye-level shot that is where the camera stands.
+  const focus = preset.camera.kind === 'fixed' && !preset.noFog ? preset.camera.position : preset.boat;
+  game.world.update(1, 0, focus.x, focus.z);
   await game.world.settled();
   game.fastForward(preset.simulate, { steer: 0, sail: 0 });
+  if (preset.camera.kind === 'fixed' && !preset.noFog) {
+    game.streamFocus = { x: preset.camera.position.x, z: preset.camera.position.z };
+    game.world.update(1, 0, game.streamFocus.x, game.streamFocus.z);
+    await game.world.settled();
+  }
 
   if (preset.camera.kind === 'fixed') game.chase.override = preset.camera;
   else game.chase.setOrbit(preset.camera.yaw, preset.camera.pitch, preset.camera.distance);
