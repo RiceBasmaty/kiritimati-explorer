@@ -133,7 +133,7 @@ export class Hud {
       setText(this.pos, d.drive.status ?? (d.drive.reverse ? 'reverse' : d.drive.onRoad ? 'on the road' : 'off-road'));
       this.pos.dataset['quality'] = d.drive.status === 'stalled' ? 'poor' : d.drive.onRoad ? 'good' : 'ok';
       setText(this.headingLabel, `HDG ${String(Math.round((hDeg + 360) % 360)).padStart(3, '0')}°`);
-      setText(this.sailLabel, d.drive.hint ?? 'E · back to the boat');
+      setText(this.sailLabel, d.drive.hint ?? 'E · get out');
       this.updateNext(d);
       return;
     }

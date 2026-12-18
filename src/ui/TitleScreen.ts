@@ -19,6 +19,8 @@ export class TitleScreen {
           <div><dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Steer</dd></div>
           <div><dt><kbd>Drag</kbd><kbd>Wheel</kbd></dt><dd>Look around / zoom</dd></div>
           <div><dt><kbd>M</kbd></dt><dd>Navigation chart</dd></div>
+          <div><dt><kbd>E</kbd></dt><dd>Go ashore / get in / board</dd></div>
+          <div><dt><kbd>R</kbd></dt><dd>Recover a stuck vehicle</dd></div>
         </dl>
         <label class="setting"><input type="checkbox" data-setting="invertLookX" /> Invert camera drag</label>
         <label class="setting"><input type="checkbox" data-setting="minimap" /> Show minimap</label>

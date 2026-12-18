@@ -721,11 +721,11 @@ export class Game {
       const v = this.driving;
       const fwd = v.forwardSpeed;
       const status = v.state.stalled ? 'stalled' : depth > v.params.FORD ? 'deep water' : depth > 0 ? 'fording' : undefined;
-      const hint = v.state.stalled ? '<kbd>R</kbd> recover to shore' : depth > v.params.FORD ? 'slow, under 10 km/h' : undefined;
-      return { kmh: Math.abs(fwd) * CAR.KMH_PER_UNIT, onRoad: this.world.onRoad(x, z), reverse: fwd < -0.3, ...(status ? { status } : {}), ...(hint ? { hint } : {}) };
+      const hint = v.state.stalled ? 'R · recover to shore' : depth > v.params.FORD ? 'Deep: keep under 10 km/h' : 'E · get out · R · recover';
+      return { kmh: Math.abs(fwd) * CAR.KMH_PER_UNIT, onRoad: this.world.onRoad(x, z), reverse: fwd < -0.3, ...(status ? { status } : {}), hint };
     }
     const w = this.walker.state;
-    return { kmh: Math.abs(w.speed) * CAR.KMH_PER_UNIT, onRoad: this.world.onRoad(x, z), reverse: w.speed < -0.3, ...(depth > 0 ? { status: 'wading' } : {}) };
+    return { kmh: Math.abs(w.speed) * CAR.KMH_PER_UNIT, onRoad: this.world.onRoad(x, z), reverse: w.speed < -0.3, ...(depth > 0 ? { status: 'wading' } : {}), hint: 'E · get in or board · Shift · run' };
   }
 
   /** Debug: move the boat to a world point (leaving any vehicle behind). */

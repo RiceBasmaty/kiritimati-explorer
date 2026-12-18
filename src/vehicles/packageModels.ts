@@ -74,3 +74,16 @@ export function restOnGround(v: PackageVehicle, x: number, z: number, heading: n
 }
 
 export type { PackageBoat, PackageVehicle };
+
+/** Longest step the package animation (suspension and sail springs) is given (s). */
+const ANIMATE_STEP = 1 / 60;
+
+/**
+ * Advance a package model's animation by `dt` in steps of at most 1/60 s (at most 10; a longer
+ * frame is cut short). The packages' springs are explicit and blow up on long frames.
+ */
+export function animateSteps<I>(dt: number, animate: (dt: number, input: I) => void, input: I): void {
+  const n = Math.min(10, Math.max(1, Math.ceil(dt / ANIMATE_STEP)));
+  const step = Math.min(dt, n * ANIMATE_STEP) / n;
+  for (let i = 0; i < n; i++) animate(step, input);
+}

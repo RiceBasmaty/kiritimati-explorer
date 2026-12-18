@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { BOAT } from '../config';
 import { angleDiff, damp, dampAngle } from '../core/math';
-import { loadPackageBoat, type PackageBoat, packageRotation } from '../vehicles/packageModels';
+import { animateSteps, loadPackageBoat, type PackageBoat, packageRotation } from '../vehicles/packageModels';
 import type { Collider } from '../world/colliders';
 import type { WindSample } from '../world/Wind';
 import { type BoatInput, type BoatState, createBoatState, forwardSpeed, stepBoat } from './BoatPhysics';
@@ -115,7 +115,7 @@ export class Boat {
     const shown = Math.sign(fwd) * Math.min(Math.abs(fwd), VISUAL_MAX_SPEED);
     const accel = dt > 0 ? (shown - this.lastSpeed) / dt : 0;
     this.lastSpeed = shown;
-    m.animate(dt, {
+    animateSteps(dt, (t, input) => m.animate(t, input), {
       speed: shown,
       // Ours: + steers to starboard; the package: + turns to port.
       steer: -this.steer,

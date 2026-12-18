@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { CAR } from '../config';
 import { angleDiff, clamp, damp, dampAngle } from '../core/math';
 import { type CarInput, type CarParams, type CarState, type CarWorld, carForwardSpeed, createCarState, stepCar } from '../car/CarPhysics';
-import { packageRotation, type PackageVehicle, spawnVehicle, wheelContacts } from './packageModels';
+import { animateSteps, packageRotation, type PackageVehicle, spawnVehicle, wheelContacts } from './packageModels';
 import type { VehicleSpec } from './registry';
 
 export class Vehicle {
@@ -126,7 +126,7 @@ export class Vehicle {
     const fwd = this.forwardSpeed;
     const accel = dt > 0 ? clamp((fwd - this.lastSpeed) / dt, -12, 12) : 0;
     this.lastSpeed = fwd;
-    m.animate(dt, {
+    animateSteps(dt, (t, input) => m.animate(t, input), {
       speed: fwd,
       // Ours: + is a right turn; the package: + is left.
       steer: -s.steer,
