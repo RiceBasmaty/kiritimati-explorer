@@ -154,4 +154,14 @@ export interface PlaceFile {
   /** Real cliff coasts and the beaches inside them (world-overrides.json). */
   cliffs: Array<{ name: string; ring: FlatRing; height: number; strength: number }>;
   beaches: Array<{ name: string; x: number; y: number; r: number }>;
+  /** Rivers traced at build time from each lake's outlet down its valley to the sea. */
+  rivers?: River[];
+}
+
+/** A river: centre line (place-local), water level at each vertex (falls to the sea), width. */
+export interface River {
+  lake: number;
+  line: FlatRing;
+  level: number[];
+  width: number;
 }

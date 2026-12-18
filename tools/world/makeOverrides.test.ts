@@ -67,8 +67,12 @@ it('overrides', () => {
   }
 
   // Roads through lakes: replace each run inside a lake by a path along the shore, 25 m out.
+  const bridges: string[] = [], runs: string[] = [];
+  // Names only where the stop next to the lake makes them certain.
+  const lakeName: Record<number, string> = { 1: 'Lake Wakatipu', 3: 'Lake Tekapo', 5: 'Lake Pukaki' };
   const detour = (line: number[], k: number): number[] => {
     const L = lakes[k]!, ring = nz.lakes[k]![0]!;
+    const CLEAR = 24, C = 5;
     const n = ring.length / 2;
     // Densify the line so short crossings between vertices are found.
     const pts: Array<[number, number]> = [];
@@ -78,32 +82,83 @@ it('overrides', () => {
       for (let s = 0; s < m; s++) pts.push([ax + ((bx - ax) * s) / m, ay + ((by - ay) * s) / m]);
     }
     pts.push([line[line.length - 2]!, line[line.length - 1]!]);
-    const wet = (p: [number, number]) => L.inside(p[0], p[1]) || L.dist(p[0], p[1], 30) < 20;
-    const nearest = (x: number, y: number) => { let b = 0, bd = Infinity; for (let i = 0; i < n; i++) { const d = Math.hypot(ring[2 * i]! - x, ring[2 * i + 1]! - y); if (d < bd) [b, bd] = [i, d]; } return b; };
-    // Outward offset of ring vertex i (25 m), checked to be on dry land and off the lake.
-    const off = (i: number): [number, number] => {
-      const a = (i - 1 + n) % n, b = (i + 1) % n;
-      const tx = ring[2 * b]! - ring[2 * a]!, ty = ring[2 * b + 1]! - ring[2 * a + 1]!, tl = Math.hypot(tx, ty) || 1;
-      let ox = -ty / tl, oy = tx / tl;
-      const x = ring[2 * i]!, y = ring[2 * i + 1]!;
-      if (L.inside(x + ox * 5, y + oy * 5)) [ox, oy] = [-ox, -oy];
-      let d = 25;
-      while (d < 120 && (L.dist(x + ox * d, y + oy * d, 30) < 25 || L.inside(x + ox * d, y + oy * d))) d += 5;
-      return [x + ox * d, y + oy * d];
+    const wet = (p: [number, number]) => L.inside(p[0], p[1]) || L.dist(p[0], p[1], 20) < 12;
+    // Shortest path on a 5 m grid that stays at least CLEAR m from this lake (and out of every lake and the sea),
+    // from the last dry point before a wet run to the first dry point after it. It hugs the shore at that distance.
+    const around = (a: [number, number], b: [number, number]): Array<[number, number]> => {
+      let x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+      for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]!); x1 = Math.max(x1, ring[i]!); y0 = Math.min(y0, ring[i + 1]!); y1 = Math.max(y1, ring[i + 1]!); }
+      x0 -= 200; y0 -= 200; x1 += 200; y1 += 200;
+      const W = Math.ceil((x1 - x0) / C) + 1, H = Math.ceil((y1 - y0) / C) + 1;
+      const cell = (p: [number, number]) => Math.round((p[0] - x0) / C) + Math.round((p[1] - y0) / C) * W;
+      const blocked = new Uint8Array(W * H);
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        const x = x0 + i * C, y = y0 + j * C;
+        blocked[i + j * W] = L.inside(x, y) || L.dist(x, y, CLEAR + 1) < CLEAR || inAnyLake(x, y) || !coast.inside(x, y) ? 1 : 0;
+      }
+      const s0 = cell(a), g = cell(b);
+      for (const c of [s0, g]) for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) if (!L.inside(x0 + ((c % W) + di) * C, y0 + (Math.floor(c / W) + dj) * C)) blocked[c + di + dj * W] = 0;
+      const dist = new Float64Array(W * H).fill(Infinity), from = new Int32Array(W * H).fill(-1);
+      const heap: Array<[number, number]> = [[0, s0]]; dist[s0] = 0;
+      const push = (e: [number, number]) => { heap.push(e); let k = heap.length - 1; while (k) { const q = (k - 1) >> 1; if (heap[q]![0] <= e[0]) break; heap[k] = heap[q]!; k = q; } heap[k] = e; };
+      const pop = () => { const top = heap[0]!, last = heap.pop()!; if (heap.length) { let k = 0; for (;;) { let c = 2 * k + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1]![0] < heap[c]![0]) c++; if (heap[c]![0] >= last[0]) break; heap[k] = heap[c]!; k = c; } heap[k] = last; } return top; };
+      while (heap.length) {
+        const [d, c] = pop();
+        if (d > dist[c]! || c === g) { if (c === g) break; continue; }
+        const ci = c % W, cj = (c - ci) / W;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue;
+          const ni = ci + di, nj = cj + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= H) continue;
+          const n = ni + nj * W; if (blocked[n]) continue;
+          const nd = d + Math.hypot(di, dj) * C;
+          if (nd < dist[n]!) { dist[n] = nd; from[n] = c; push([nd, n]); }
+        }
+      }
+      const direct = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (from[g] === -1 || dist[g]! > 5 * direct) {
+        if (direct < 120) { bridges.push(`${Math.round(direct)} m at ${Math.round(a[0])},${Math.round(a[1])}`); return [a, b]; }
+        throw new Error(`no shore path around lake ${k} from ${a} to ${b}`);
+      }
+      let path: Array<[number, number]> = [];
+      for (let c = g; c !== -1; c = from[c]!) path.push([x0 + (c % W) * C, y0 + Math.floor(c / W) * C]);
+      path.reverse();
+      // Chaikin ×3, keeping the end points.
+      for (let it = 0; it < 3; it++) {
+        const q: Array<[number, number]> = [path[0]!];
+        for (let i = 0; i + 1 < path.length; i++) { const [p0, p1] = [path[i]!, path[i + 1]!]; q.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]], [0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]); }
+        q.push(path[path.length - 1]!); path = q;
+      }
+      return path;
     };
     const result: Array<[number, number]> = [];
-    let i = 0;
+    let i = 0, since = 0;
     while (i < pts.length) {
-      if (!wet(pts[i]!)) { result.push(pts[i]!); i++; continue; }
+      if (!wet(pts[i]!)) { result.push(pts[i]!); since++; i++; continue; }
       let j = i; while (j < pts.length && wet(pts[j]!)) j++;
-      const a = result[result.length - 1] ?? pts[i]!, b = pts[Math.min(j, pts.length - 1)]!;
-      const ia = nearest(a[0], a[1]), ib = nearest(b[0], b[1]);
-      const fwd = (ib - ia + n) % n, back = (ia - ib + n) % n;
-      const walk: number[] = [];
-      if (fwd <= back) for (let s = 0; s <= fwd; s++) walk.push((ia + s) % n);
-      else for (let s = 0; s <= back; s++) walk.push((ia - s + n) % n);
-      for (const v of walk) result.push(off(v));
+      // Leave and rejoin the old road about 30 m before and after the water, so the detour bends gently.
+      for (let back = Math.min(8, since - 1); back > 0; back--) result.pop();
+      for (let more = 0; more < 8 && j < pts.length - 1; more++) { j++; while (j < pts.length && wet(pts[j]!)) j++; }
+      since = 0;
+      if (!result.length) result.push(pts[i]!); // a line that starts in the water keeps its end (a junction on a bridge)
+      const a = result[result.length - 1]!, b = pts[Math.min(j, pts.length - 1)]!;
+      if (j >= pts.length) { result.push(...around(a, b).slice(1)); break; }
+      const rep = around(a, b);
+      let ol = 0; for (let q = i; q < j && q + 1 < pts.length; q++) ol += Math.hypot(pts[q + 1]![0] - pts[q]![0], pts[q + 1]![1] - pts[q]![1]);
+      let nl = 0; for (let q = 1; q < rep.length; q++) nl += Math.hypot(rep[q]![0] - rep[q - 1]![0], rep[q]![1] - rep[q - 1]![1]);
+      runs.push(`lake ${k} pts ${i}-${j} at ${a.map(Math.round)} → ${b.map(Math.round)}: ${Math.round(ol)} m → ${Math.round(nl)} m`);
+      result.push(...rep.slice(1, -1));
       i = j;
+    }
+    // Where the shore path meets the old road it can double back: drop such corners while the shortcut stays clear of the water.
+    const clear = (p: [number, number], q: [number, number]) => {
+      const m = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 3));
+      for (let s = 0; s <= m; s++) { const x = p[0] + ((q[0] - p[0]) * s) / m, y = p[1] + ((q[1] - p[1]) * s) / m; if (L.inside(x, y) || L.dist(x, y, 30) < CLEAR - 6) return false; }
+      return true;
+    };
+    for (let q = 1; q + 1 < result.length; q++) {
+      const [p0, p1, p2] = [result[q - 1]!, result[q]!, result[q + 1]!];
+      const ux = p1[0] - p0[0], uy = p1[1] - p0[1], vx = p2[0] - p1[0], vy = p2[1] - p1[1];
+      if ((ux * vx + uy * vy) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy)) || 1) < 0.5 && L.dist(p1[0], p1[1], 80) < 60 && clear(p0, p2)) { result.splice(q, 1); q = Math.max(0, q - 2); }
     }
     // Thin to every ~12 m.
     const thin: number[] = [];
@@ -113,12 +168,15 @@ it('overrides', () => {
   };
   nz.roads.forEach((line, ri) => {
     let changed = line;
+    const crossed: string[] = [];
     lakes.forEach((L, k) => {
       let hit = false;
       for (let i = 0; i + 2 < changed.length && !hit; i += 2) for (let s = 0; s <= 10; s++) { const x = changed[i]! + (changed[i + 2]! - changed[i]!) * s / 10, y = changed[i + 1]! + (changed[i + 3]! - changed[i + 1]!) * s / 10; if (L.inside(x, y)) { hit = true; break; } }
-      if (hit) changed = detour(changed, k);
+      if (hit) { changed = detour(changed, k); const r = nz.lakes[k]![0]!; let cx = 0, cy = 0; for (let i = 0; i < r.length; i += 2) { cx += r[i]!; cy += r[i + 1]!; } const ll = map('nz').inverse(cx / (r.length / 2), cy / (r.length / 2)); crossed.push(`lake ${k} (${lakeName[k] ?? 'unnamed'}, centre ${r4(ll.lat)}, ${r4(ll.lon)})`); }
     });
-    if (changed !== line) out.roads!.push({ place: 'nz', index: ri, line: changed, reason: 'Ran through a lake (Lake Tekapo or Lake Pukaki). Rerouted along the shore, about 25 m from the water.' });
+    const b = bridges.splice(0);
+    const keep = b.length ? ` Kept as a bridge where the way round would be over 5 times longer (real road bridges over the Tekapo outlet and canal, VERIFY): ${b.join('; ')}.` : '';
+    if (changed !== line) out.roads!.push({ place: 'nz', index: ri, line: changed, reason: `Ran through ${crossed.join(' and ')}. Rerouted along the shore, at least 24 m from the water, joining the old road about 30 m either side.${keep}` });
   });
 
   // Test routes through lakes: same detour, in world coordinates.
@@ -126,14 +184,57 @@ it('overrides', () => {
     if (t.mode === 'boat') continue;
     const p = w.places.find((q) => q.id === (t.id === 'south' ? 'nz' : ''));
     if (!p) continue;
-    let local = t.path.flatMap(([x, y]) => [x - p.x, y - p.y]);
-    const before = local;
-    lakes.forEach((L, k) => {
-      let hit = false;
-      for (let i = 0; i + 2 < local.length && !hit; i += 2) for (let s = 0; s <= 20; s++) { const x = local[i]! + (local[i + 2]! - local[i]!) * s / 20, y = local[i + 1]! + (local[i + 3]! - local[i + 1]!) * s / 20; if (L.inside(x, y)) { hit = true; break; } }
-      if (hit) local = detour(local, k);
+    // Densify to 4 m, then splice the matching stretch of a rerouted road over every run that left the roads.
+    const before = t.path.flatMap(([x, y]) => [x - p.x, y - p.y]);
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i + 2 < before.length; i += 2) {
+      const ax = before[i]!, ay = before[i + 1]!, bx = before[i + 2]!, by = before[i + 3]!;
+      const m = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 4));
+      for (let s = 0; s < m; s++) pts.push([ax + ((bx - ax) * s) / m, ay + ((by - ay) * s) / m]);
+    }
+    pts.push([before[before.length - 2]!, before[before.length - 1]!]);
+    const newLines = out.roads!.map((r) => r.line);
+    const project = (l: number[], x: number, y: number) => {
+      let best = { d: Infinity, s: 0, x: 0, y: 0 }, acc = 0;
+      for (let q = 2; q < l.length; q += 2) {
+        const ax = l[q - 2]!, ay = l[q - 1]!, dx = l[q]! - ax, dy = l[q + 1]! - ay, len = Math.hypot(dx, dy);
+        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (len * len || 1)));
+        const px = ax + dx * u, py = ay + dy * u, d = Math.hypot(px - x, py - y);
+        if (d < best.d) best = { d, s: acc + u * len, x: px, y: py };
+        acc += len;
+      }
+      return best;
+    };
+    const sub = (l: number[], s0: number, s1: number): Array<[number, number]> => {
+      const fwd = s1 >= s0, lo = Math.min(s0, s1), hi = Math.max(s0, s1), o: Array<[number, number]> = [];
+      let acc = 0;
+      for (let q = 2; q < l.length; q += 2) { acc += Math.hypot(l[q]! - l[q - 2]!, l[q + 1]! - l[q - 1]!); if (acc > lo && acc < hi) o.push([l[q]!, l[q + 1]!]); }
+      return fwd ? o : o.reverse();
+    };
+    const covered = (q: [number, number]) => newLines.some((l) => project(l, q[0], q[1]).d < 6) || nz.roads.some((l, i) => !out.roads!.some((r) => r.index === i) && project(l, q[0], q[1]).d < 6);
+    const outPts: Array<[number, number]> = [];
+    let changed = false;
+    for (let i = 0; i < pts.length; ) {
+      if (covered(pts[i]!)) { outPts.push(pts[i]!); i++; continue; }
+      let j = i; while (j < pts.length && !covered(pts[j]!)) j++;
+      const A = outPts[outPts.length - 1], B = pts[j];
+      let spliced = false;
+      if (A && B) for (const l of newLines) {
+        const pa = project(l, A[0], A[1]), pb = project(l, B[0], B[1]);
+        if (pa.d < 6 && pb.d < 6) { outPts.push(...sub(l, pa.s, pb.s)); spliced = true; changed = true; break; }
+      }
+      if (!spliced) for (let q = i; q < j; q++) outPts.push(pts[q]!);
+      i = j;
+    }
+    // Thin back to the original spacing: keep a point every ~50 m, and every corner of the spliced roads.
+    const local: number[] = [];
+    let last: [number, number] | null = null;
+    outPts.forEach((q, n) => {
+      const nx = outPts[n + 1], pv = outPts[n - 1];
+      const turn = nx && pv ? Math.abs(Math.atan2(nx[1] - q[1], nx[0] - q[0]) - Math.atan2(q[1] - pv[1], q[0] - pv[0])) : 0;
+      if (!last || !nx || Math.hypot(q[0] - last[0], q[1] - last[1]) > 50 || (turn > 0.05 && turn < 6.23 && Math.hypot(q[0] - last[0], q[1] - last[1]) > 8)) { local.push(q[0], q[1]); last = q; }
     });
-    if (local !== before) {
+    if (changed) {
       const path: Array<[number, number]> = [];
       for (let i = 0; i < local.length; i += 2) path.push([local[i]! + p.x, local[i + 1]! + p.y]);
       const len = (q: Array<[number, number]>) => q.reduce((s, v, i) => (i ? s + Math.hypot(v[0] - q[i - 1]![0], v[1] - q[i - 1]![1]) : 0), 0);
@@ -163,4 +264,5 @@ it('overrides', () => {
   }
   mkdirSync('tools/world/out', { recursive: true });
   writeFileSync('tools/world/out/overrides.generated.json', JSON.stringify(out, null, 1));
+  writeFileSync('tools/world/out/runs.txt', runs.join('\n'));
 }, 120000);

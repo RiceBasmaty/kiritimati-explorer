@@ -6,6 +6,7 @@
  * Imports carry `.ts` extensions because vite.config.ts loads this file natively.
  */
 import { lineDist, simplifyRing } from '../geom.ts';
+import { traceRivers } from '../terrain/PlaceTerrain.ts';
 import { coastFeatures, EMPTY_OVERRIDES, type WorldOverrides } from './overrides.ts';
 import type { FlatRing, PlaceFile, PlaceHeader, RawPlace, RawWorld, Road, WorldIndex } from './format.ts';
 
@@ -54,7 +55,6 @@ export function splitWorld(w: RawWorld, source: string, overrides: WorldOverride
       ...(p.lagoon ? { lagoon: p.lagoon } : {}),
       ...(p.ringAreaKm2 !== undefined ? { ringAreaKm2: p.ringAreaKm2 } : {}),
     };
-    files.set(p.id, file);
     const header: Omit<PlaceHeader, 'file'> = {
       id: p.id,
       name: p.name,
@@ -75,6 +75,10 @@ export function splitWorld(w: RawWorld, source: string, overrides: WorldOverride
       outline: p.land.map((poly) => round(simplifyRing(poly[0]!, OUTLINE_TOLERANCE_M))),
       ...(p.lagoon ? { lagoon: round(simplifyRing(p.lagoon, OUTLINE_TOLERANCE_M)) } : {}),
     };
+    // Rivers depend on the terrain, which needs the header: traced last.
+    const rivers = traceRivers({ ...header, file: '' }, file);
+    if (rivers.length) file.rivers = rivers;
+    files.set(p.id, file);
     return header;
   });
   return {

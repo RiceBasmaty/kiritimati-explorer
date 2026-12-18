@@ -1,44 +1,65 @@
 /**
- * Placeholder terrain for one place, from world.json only (MAP-SPEC v2):
- * real coastline, lakes and lagoon; mountains from the peak list; main roads
- * flattened to a grade under 12% (with low causeways over short water gaps);
- * dirt tracks follow the land. Pure and deterministic, so it can run in a
- * worker and in tests. Heights are metres above sea level, coordinates are
- * place-local metres (x east, y south).
+ * Terrain for one place, from world.json (MAP-SPEC v2) plus world-overrides.json:
+ * real coastline, lakes and lagoon; mountain ranges grown from the peak list;
+ * rolling hills and foothills; river valleys from the lakes to the sea; beaches
+ * and low banks, with cliffs only on real cliff coasts; main roads graded under
+ * 12% with gentle cuts and fills; tracks that follow the land.
  *
- * Everything not given by the file is a plain, gentle design choice, marked
- * DESIGN below; Copernicus DEM heights replace it later (MAP-SPEC "Still to verify").
+ * Pure and deterministic (worker, tests, main thread and the build agree).
+ * Heights are metres above sea level; coordinates are place-local metres
+ * (x east, y south). Everything not given by the data is a DESIGN choice.
+ *
+ * Imports carry `.ts` extensions so vite.config.ts can load this natively (rivers
+ * are traced at build time). No enums or parameter properties for the same reason.
  */
-import { lineLength, type Ring } from '../geom';
-import type { PlaceFile, PlaceHeader } from '../data/format';
-import { EdgeIndex } from './EdgeIndex';
+import { lineLength, ringArea, type Ring } from '../geom.ts';
+import type { PlaceFile, PlaceHeader, River } from '../data/format.ts';
+import { EdgeIndex } from './EdgeIndex.ts';
+import { fbm, noise2, ridged, smoothstep as smooth } from './noise.ts';
+import { type SegmentHit, SegmentIndex } from './SegmentIndex.ts';
 
-/** Main roads: the drivable surface and the blend to the land beside it. */
+/** Main roads: the drivable surface and the shoulder that blends into the land. */
 export const ROAD_HALF_WIDTH = 3.5;
-export const ROAD_BLEND = 9;
+export const ROAD_BLEND = 10;
 export const MAX_ROAD_GRADE = 0.12;
 /** Causeways and road edges stand at least this far above the sea. */
 export const CAUSEWAY_HEIGHT = 0.9;
-/**
- * DESIGN: steepest made or shaped ground: road embankments and lake shores (0.6 ≈ 31°, walkable).
- */
-export const BANK_SLOPE = 0.6;
-/** How far from a road its embankment can reach (metres). */
-const BANK_REACH = 90;
-/** Track half width, for colouring only (tracks follow the land). */
-export const TRACK_HALF_WIDTH = 2.2;
+/** DESIGN: cut and fill beside a main road never steeper than this (0.35 ≈ 19°): no trench walls. */
+export const BANK_SLOPE = 0.35;
+/** Steepest climb from a summit down to ground that was cut lower (about 33°). */
+const SUMMIT_SLOPE = 0.65;
+/** Slope of the ground where a range meets a beach (about 29°). */
+const COAST_RAMP = 0.55;
+const BANK_REACH = 150;
+/** Track half width (paint and grip; tracks follow the land). */
+export const TRACK_HALF_WIDTH = 1.8;
+/** DESIGN: lake shores rise from the water at no more than this (≈ 17°). */
+const SHORE_SLOPE = 0.3;
+/** DESIGN: river valleys: half width of the valley floor shaping (metres). */
+const VALLEY = 200;
+/** Slope of a river valley's sides (the same as a lake bank). */
+const VALLEY_SLOPE = 0.3;
 
-/** Surface classes, for colour, grip and speed. */
-export const enum Surface {
-  DeepSea = 0,
-  Lagoon = 1,
-  Lake = 2,
-  Beach = 3,
-  Grass = 4,
-  Rock = 5,
-  Snow = 6,
-  Road = 7,
-  Track = 8,
+/** Surface classes, for grip, speed, sound and effects. */
+export const Surface = {
+  DeepSea: 0,
+  Lagoon: 1,
+  Lake: 2,
+  Beach: 3,
+  Grass: 4,
+  Rock: 5,
+  Snow: 6,
+  Road: 7,
+  Track: 8,
+  River: 9,
+  Gravel: 10,
+  Mud: 11,
+} as const;
+export type Surface = (typeof Surface)[keyof typeof Surface];
+
+export interface Water {
+  level: number;
+  kind: 'sea' | 'lake' | 'river';
 }
 
 export interface TerrainSample {
@@ -48,48 +69,35 @@ export interface TerrainSample {
   surface: Surface;
   /** Lake surface level, when inside a lake. */
   lake?: number;
+  /** Open water over this point (sea, lake or river), when its level is above the ground. */
+  water?: Water;
+  /** Distance to the nearest lake or river (metres, capped at 400). */
+  toWater: number;
+  /** 0..1: how much of this ground is real sea cliff. */
+  cliff: number;
+  /** Mountain height here before shaping (metres): rock, scree and snow follow it. */
+  mountain: number;
+  /** Signed distance across the nearest main road and track (+ left of travel), capped at ±200. */
+  road: number;
+  track: number;
 }
 
 /** DESIGN: land profile behind the beach (metres). VERIFY against Copernicus DEM. */
 const PROFILE = {
-  atoll: { top: 2.2, beach: 14 },
-  high: { top: 5, beach: 10 },
-  continent: { top: 6, beach: 12 },
-  ice: { top: 8, beach: 6 },
+  atoll: { top: 2.2, beach: 14, hills: 0, foot: 0 },
+  high: { top: 4, beach: 10, hills: 4, foot: 12 },
+  continent: { top: 5, beach: 12, hills: 5, foot: 14 },
+  ice: { top: 8, beach: 6, hills: 3, foot: 6 },
 } as const;
 
-/** DESIGN: gentle undulation so plains are not billiard tables (high islands only). */
-const ROLL_AMP = 2.2;
-const ROLL_WAVE = 140;
-
 /**
- * DESIGN: snow from this height in metres (game) in the far south. Real snowlines are near
+ * DESIGN: snow from this height (game metres) in the far south. Real snowlines are near
  * 2,000 m in the Southern Alps (2000^0.62 ≈ 111). VERIFY per place.
  */
 const SNOWLINE = (lat: number): number => (lat < -60 ? 0 : lat < -38 ? 105 : Infinity);
 
-const smooth = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
-/** Deterministic value noise in [−1, 1]. */
-function vnoise(x: number, y: number, seed: number): number {
-  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
-  const h = (i: number, j: number): number => {
-    const s = Math.sin(i * 127.1 + j * 311.7 + seed * 74.7) * 43758.5453;
-    return (s - Math.floor(s)) * 2 - 1;
-  };
-  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-  const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-
 interface RoadProfile {
   line: number[];
-  /** Cumulative distance per vertex. */
-  dist: number[];
-  /** Height samples every PROFILE_STEP metres along the road, and where they are. */
   h: Float32Array;
   x: Float32Array;
   y: Float32Array;
@@ -97,59 +105,347 @@ interface RoadProfile {
 const PROFILE_STEP = 4;
 const GRADE_STEP = MAX_ROAD_GRADE * PROFILE_STEP * 0.97;
 
+/** A ridge between two peaks whose slopes meet: a crest with a saddle (pass) in the middle. */
+interface Ridge {
+  ax: number;
+  ay: number;
+  ux: number;
+  uy: number;
+  L: number;
+  a: number;
+  b: number;
+  saddle: number;
+}
+
 /** Limit the grade both ways (cut and fill, the way a real road is built). */
 function limitGrade(h: Float32Array): void {
   const n = h.length, dh = GRADE_STEP;
   const up = h.slice(), down = h.slice();
   for (let s = 1; s < n; s++) up[s] = Math.max(up[s - 1]! - dh, Math.min(up[s]!, up[s - 1]! + dh));
   for (let s = n - 2; s >= 0; s--) down[s] = Math.max(down[s + 1]! - dh, Math.min(down[s]!, down[s + 1]! + dh));
-  // The mean of two grade-limited profiles is grade-limited: neither tunnels nor towers.
   for (let s = 0; s < n; s++) h[s] = (up[s]! + down[s]!) / 2;
 }
 
+/** Smooth minimum (polynomial, blend width k): softens the crease where two surfaces meet. */
+function smin(a: number, b: number, k: number): number {
+  const h = Math.max(0, Math.min(1, 0.5 + (0.5 * (b - a)) / k));
+  return b + (a - b) * h - k * h * (1 - h);
+}
+const smax = (a: number, b: number, k: number): number => -smin(-a, -b, k);
+
+export interface MountainSample {
+  h: number;
+  /** Foothill mask, 0..1: near a range or a peak. */
+  foot: number;
+  /** Distance to the nearest summit relative to its radius (0 at the top). */
+  summit: number;
+}
+
+export interface PlaceTerrainOptions {
+  /** Skip road profiles (tracing rivers at build time does not need them). */
+  noRoads?: boolean;
+}
+
+const NO_MOUNTAIN: MountainSample = { h: 0, foot: 0, summit: 1 };
+
+interface Shaping {
+  water?: Water;
+  toWater: number;
+  lake?: number;
+}
+
 export class PlaceTerrain {
+  readonly header: PlaceHeader;
+  readonly file: PlaceFile;
   readonly coast: EdgeIndex;
   readonly lakes: EdgeIndex[];
   readonly lakeLevel: number[];
   readonly lagoon: EdgeIndex | null;
-  readonly mainRoads: EdgeIndex;
-  readonly tracks: EdgeIndex;
+  readonly mainRoads: SegmentIndex;
+  readonly tracks: SegmentIndex;
+  readonly rivers: SegmentIndex;
+  readonly riverData: River[];
+  readonly ridges: Ridge[] = [];
   private readonly roads: RoadProfile[] = [];
-  private readonly profile: { top: number; beach: number };
+  private readonly profile: (typeof PROFILE)[keyof typeof PROFILE];
   private readonly snowline: number;
   private readonly seed: number;
+  private readonly cliffs: Array<{ index: EdgeIndex; height: number; strength: number }>;
+  private readonly lakeBox: Array<[number, number, number, number]>;
+  private readonly hits = new Map<number, SegmentHit>();
 
-  constructor(
-    readonly header: PlaceHeader,
-    readonly file: PlaceFile,
-  ) {
+  constructor(header: PlaceHeader, file: PlaceFile, opts: PlaceTerrainOptions = {}) {
+    this.header = header;
+    this.file = file;
     const rings: Ring[] = [];
     for (const poly of file.land) for (const r of poly) rings.push(r);
     this.coast = new EdgeIndex(rings, 32);
     this.lakes = file.lakes.map((poly) => new EdgeIndex(poly, 32));
+    this.lakeBox = file.lakes.map((poly) => {
+      const r = poly[0]!;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < r.length; i += 2) [x0, x1, y0, y1] = [Math.min(x0, r[i]!), Math.max(x1, r[i]!), Math.min(y0, r[i + 1]!), Math.max(y1, r[i + 1]!)];
+      return [x0, y0, x1, y1];
+    });
     this.lagoon = file.lagoon ? new EdgeIndex([file.lagoon], 32) : null;
-    this.mainRoads = new EdgeIndex(file.roads.filter((r) => r.main).map((r) => r.line), 24, false);
-    this.tracks = new EdgeIndex(file.roads.filter((r) => !r.main).map((r) => r.line), 24, false);
+    this.mainRoads = new SegmentIndex(file.roads.filter((r) => r.main).map((r) => r.line), 32);
+    this.tracks = new SegmentIndex(file.roads.filter((r) => !r.main).map((r) => r.line), 32);
+    this.riverData = file.rivers ?? [];
+    this.rivers = new SegmentIndex(this.riverData.map((r) => r.line), 32);
     this.profile = PROFILE[header.kind];
     this.snowline = SNOWLINE(header.lat0);
     this.seed = [...header.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 9973, 7);
+    this.cliffs = (file.cliffs ?? []).map((c) => ({ index: new EdgeIndex([c.ring], 64), height: c.height, strength: c.strength }));
+    this.buildRidges();
 
     // Lake level: just under the lowest natural ground on its shore.
     this.lakeLevel = file.lakes.map((poly) => {
       const outer = poly[0]!;
       let m = Infinity;
-      for (let i = 0; i < outer.length; i += 2) m = Math.min(m, this.natural(outer[i]!, outer[i + 1]!));
+      for (let i = 0; i < outer.length; i += 2) m = Math.min(m, this.base(outer[i]!, outer[i + 1]!));
       return Math.max(0.3, m - 0.4);
     });
 
-    for (const r of file.roads) if (r.main) this.roads.push(this.buildProfile(r.line));
-    this.joinRoads();
+    if (!opts.noRoads) {
+      for (const r of file.roads) if (r.main) this.roads.push(this.buildProfile(r.line));
+      this.joinRoads();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mountains
+
+  /**
+   * Ranges: link each peak to its nearest neighbours whose slopes meet. DESIGN: the crest
+   * sags to a saddle (a pass) at 45% of the lower peak between them.
+   */
+  private buildRidges(): void {
+    const P = this.file.peaks;
+    const seen = new Set<string>();
+    P.forEach((a, i) => {
+      const near = P.map((b, j) => ({ j, L: Math.hypot(b.x - a.x, b.y - a.y), b }))
+        .filter((n) => n.j !== i && n.L < 1.35 * (a.radius + n.b.radius) && n.L > 0.25 * (a.radius + n.b.radius))
+        .sort((p, q) => p.L - q.L)
+        .slice(0, 2);
+      for (const { j, L, b } of near) {
+        const key = i < j ? `${i}:${j}` : `${j}:${i}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        this.ridges.push({ ax: a.x, ay: a.y, ux: (b.x - a.x) / L, uy: (b.y - a.y) / L, L, a: i, b: j, saddle: 0.45 * Math.min(a.gameM, b.gameM) });
+      }
+    });
+  }
+
+  /** MAP-SPEC v2 peak shape; overlapping peaks take the highest. */
+  /**
+   * Summit floor: each peak's data cone, but never steeper than a walkable SUMMIT_SLOPE cone from
+   * its top. Where a lake, river, road or shore ramp has lowered a mountain, the summit still
+   * stands at its data height and can be climbed.
+   */
+  private summitFloor(x: number, y: number): number {
+    let top = 0;
+    for (const k of this.file.peaks) {
+      const r = Math.hypot(x - k.x, y - k.y);
+      if (r < k.radius) top = Math.max(top, Math.min(k.gameM * (1 - r / k.radius) ** 1.5, k.gameM - r * SUMMIT_SLOPE));
+    }
+    return top;
+  }
+
+  peak(x: number, y: number): number {
+    let peak = 0;
+    for (const k of this.file.peaks) {
+      const r = Math.hypot(x - k.x, y - k.y);
+      if (r < k.radius) peak = Math.max(peak, k.gameM * (1 - r / k.radius) ** 1.5);
+    }
+    return peak;
   }
 
   /**
-   * Where main roads meet or run side by side, make their profiles agree: average the
-   * samples that share ground, then limit the grade again, a few rounds.
+   * Mountain height: peak cones joined by ridges with passes, then spurs and gullies down
+   * the flanks from ridged noise laid along the range (across a cone: radial), so slopes are
+   * not smooth cones. Summits keep their exact height.
    */
+  mountain(x: number, y: number): MountainSample {
+    const P = this.file.peaks;
+    if (!P.length) return { h: 0, foot: 0, summit: 1 };
+    let best = 0, foot = 0, summit = 1;
+    // Frame for the spur noise: along and across the dominant feature.
+    let along = 0, across = 0;
+    for (const k of P) {
+      const dx = x - k.x, dy = y - k.y, r = Math.hypot(dx, dy);
+      summit = Math.min(summit, r / k.radius);
+      foot = Math.max(foot, smooth(k.radius * 2.4, k.radius * 0.8, r));
+      if (r >= k.radius) continue;
+      const v = k.gameM * (1 - r / k.radius) ** 1.5;
+      if (v > best) {
+        best = v;
+        across = r;
+        along = Math.atan2(dy, dx) * k.radius * 0.55;
+      }
+    }
+    for (const g of this.ridges) {
+      const px = x - g.ax, py = y - g.ay;
+      const t = (px * g.ux + py * g.uy) / g.L;
+      if (t <= 0 || t >= 1) continue;
+      const q = Math.abs(px * -g.uy + py * g.ux);
+      const A = P[g.a]!, B = P[g.b]!;
+      const coneA = A.gameM * Math.max(0, 1 - (t * g.L) / A.radius) ** 1.5;
+      const coneB = B.gameM * Math.max(0, 1 - ((1 - t) * g.L) / B.radius) ** 1.5;
+      const crest = Math.max(coneA, coneB, g.saddle * Math.sqrt(4 * t * (1 - t)));
+      const W = Math.max(60, (crest * 1.5) / 0.62);
+      foot = Math.max(foot, smooth(W * 2.4, W * 0.8, q));
+      if (q >= W) continue;
+      const v = crest * (1 - q / W) ** 1.5;
+      if (v > best) {
+        best = v;
+        along = t * g.L;
+        across = q;
+      }
+    }
+    if (best <= 0) return { h: 0, foot, summit };
+    // Warp the frame a little so spurs wander.
+    const s = this.seed;
+    along += 35 * noise2(x / 310, y / 310, s + 11);
+    across += 35 * noise2(x / 310 + 5.2, y / 310 - 1.3, s + 12);
+    // Spurs run down the flanks: features long across the range, short along it.
+    const spur = ridged(along / 95, across / 330, 4, s + 13) - 0.42;
+    const breakup = fbm(x / 650, y / 650, 2, s + 14);
+    const keep = smooth(0.06, 0.3, summit); // summits stay exact
+    const amp = Math.min(0.2 * best, 10) * keep;
+    const h = best * (1 + 0.1 * breakup * keep) + amp * spur * 2;
+    return { h: Math.max(0, h), foot, summit };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Coast
+
+  /** 0..1: real cliff coast here (data regions, mixed with coves where strength < 1, minus beaches). */
+  cliffAt(x: number, y: number): number {
+    let c = 0;
+    for (const k of this.cliffs) {
+      if (!k.index.inside(x, y)) continue;
+      const n = noise2(x / 85, y / 85, this.seed + 21) * 0.5 + 0.5;
+      c = Math.max(c, k.strength >= 1 ? 1 : smooth(1 - k.strength - 0.07, 1 - k.strength + 0.07, n));
+    }
+    if (c > 0) for (const b of this.file.beaches ?? []) c *= smooth(b.r, b.r + 35, Math.hypot(x - b.x, y - b.y));
+    return c;
+  }
+
+  private cliffHeight(x: number, y: number): number {
+    let h = 0;
+    for (const k of this.cliffs) if (k.index.inside(x, y)) h = Math.max(h, k.height);
+    return h * (0.85 + 0.3 * (noise2(x / 140, y / 140, this.seed + 22) * 0.5 + 0.5));
+  }
+
+  /** Ground before lakes, rivers and roads (also the lake levels and river tracing use this). */
+  base(x: number, y: number): number {
+    const inside = this.coast.inside(x, y);
+    const d = this.coast.dist(x, y, 4000);
+    if (!inside) return this.seabed(x, y, d);
+    return this.land(x, y, d, this.cliffAt(x, y), this.mountain(x, y));
+  }
+
+  private land(x: number, y: number, d: number, cliff: number, m: MountainSample): number {
+    const p = this.profile;
+    const s = this.seed;
+    // Beach then a low bank: 0.2 m at the waterline to about 1.4 m at `beach`, easing up to `top`.
+    let h = d < p.beach ? 0.2 + (1.2 * d) / p.beach : p.top - (p.top - 1.4) * Math.exp(-(d - p.beach) / 45);
+    if (this.header.kind === 'atoll') {
+      // Low dunes on the islets.
+      return h + 0.35 * smooth(4, 20, d) * (fbm(x / 35, y / 35, 2, s) * 0.5 + 0.5);
+    }
+    // Rolling hills everywhere, foothills near the ranges, both fading in behind the shore.
+    const inland = smooth(p.beach, p.beach + 180, d);
+    const hills = p.hills * (fbm(x / 520, y / 520, 3, s + 1) + 0.6) + p.foot * m.foot * (fbm(x / 240, y / 240, 3, s + 2) * 0.6 + 0.55);
+    h += Math.max(0, hills) * inland;
+    // Mountains rise from the shore up a walkable ramp; on real cliff coasts over 40 m (a steep shore).
+    const ramp = Math.max(0, d - p.beach * 0.5) * COAST_RAMP;
+    h += m.h * smooth(0, 40, d) * cliff + smin(m.h, ramp, 4) * (1 - cliff);
+    // Real cliff coasts: a wall of `cliffHeight` within a few metres of the waterline.
+    if (cliff > 0) {
+      const top = this.cliffHeight(x, y) * smooth(0.5, 5, d) + 0.6;
+      h = h + (Math.max(h, top + (h - 1.4) * 0.6) - h) * cliff;
+    }
+    return Math.max(h, 0.25);
+  }
+
+  private seabed(x: number, y: number, d: number): number {
+    if (this.lagoon?.inside(x, y)) {
+      // DESIGN: lagoons are shallow and sandy, 1–4 m.
+      const toReef = this.lagoon.dist(x, y, 400);
+      return -Math.min(4, 0.5 + Math.min(d, toReef) * 0.05);
+    }
+    // DESIGN: a short shelf, then a steady drop; atolls fall away fast outside the reef.
+    const k = this.header.kind === 'atoll' ? 0.35 : 0.12;
+    const reef = this.lagoon ? this.lagoon.dist(x, y, d) : d;
+    return -Math.min(40, 0.5 + Math.min(d, reef) * k);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lakes and rivers
+
+  /** Index of the lake containing a point, or −1. */
+  lakeAt(x: number, y: number): number {
+    for (let k = 0; k < this.lakes.length; k++) {
+      const b = this.lakeBox[k]!;
+      if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
+      if (this.lakes[k]!.inside(x, y)) return k;
+    }
+    return -1;
+  }
+
+  /** River level at a hit on the river index. */
+  private riverLevel(hit: SegmentHit): number {
+    const r = this.riverData[hit.line]!;
+    const a = r.level[hit.seg]!, b = r.level[hit.seg + 1] ?? a;
+    return a + (b - a) * hit.t;
+  }
+
+  /**
+   * Ground with lakes and river valleys shaped in, before roads. Lake beds fall gently
+   * from the shoreline (no step), shores rise at SHORE_SLOPE at most; rivers sit in a
+   * shallow channel (mostly fordable) in a valley that eases into the land around it.
+   */
+  private shaped(x: number, y: number, inside: boolean, h: number, out: Shaping): number {
+    out.toWater = 400;
+    if (!inside) return h;
+    const k = this.lakeAt(x, y);
+    if (k >= 0) {
+      const level = this.lakeLevel[k]!;
+      const dl = this.lakes[k]!.dist(x, y, 200);
+      out.water = { level, kind: 'lake' };
+      out.lake = level;
+      out.toWater = 0;
+      return level - Math.min(7, 0.12 + dl * 0.07);
+    }
+    for (let i = 0; i < this.lakes.length; i++) {
+      const b = this.lakeBox[i]!, level = this.lakeLevel[i]!;
+      const reach = Math.max(0, h - level) / SHORE_SLOPE + 20;
+      if (x < b[0] - reach || x > b[2] + reach || y < b[1] - reach || y > b[3] + reach) continue;
+      const dl = this.lakes[i]!.dist(x, y, reach);
+      out.toWater = Math.min(out.toWater, dl);
+      if (dl < reach) h = smin(h, level + 0.08 + dl * SHORE_SLOPE, 2);
+    }
+    const hit = this.rivers.nearest(x, y, VALLEY);
+    if (hit) {
+      const r = this.riverData[hit.line]!;
+      const level = this.riverLevel(hit), half = r.width / 2;
+      out.toWater = Math.min(out.toWater, Math.max(0, hit.d - half));
+      if (hit.d < half) {
+        // DESIGN: 0.35–0.8 m deep: fordable, with the odd deeper pool.
+        const depth = 0.4 + 0.4 * Math.max(0, noise2(hit.along / 70, hit.line * 3.1, this.seed + 31));
+        out.water = { level, kind: 'river' };
+        return level - depth * (1 - (hit.d / half) ** 2) ** 0.6 - 0.02;
+      }
+      // Valley: a gentle floor beside the river, sides rising at VALLEY_SLOPE until they meet the land.
+      h = smin(h, level + 0.06 + (hit.d - half) * VALLEY_SLOPE, 2.5);
+    }
+    return h;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Roads
+
   private joinRoads(): void {
     const near = ROAD_HALF_WIDTH + ROAD_BLEND + 4;
     const pairs: Array<[RoadProfile, number, RoadProfile, number]> = [];
@@ -167,48 +463,22 @@ export class PlaceTerrain {
     }
   }
 
-  /** Ground before roads and lakes: beach profile, roll, peaks, cut at the coast. */
-  natural(x: number, y: number): number {
+  /** Natural ground: land with its mountains, then shaped by lakes and rivers. */
+  private ground(x: number, y: number, inside: boolean, cd: number, cliff: number, m: MountainSample, o: Shaping): number {
+    const h = inside ? this.land(x, y, cd, cliff, m) : this.seabed(x, y, cd);
+    return this.shaped(x, y, inside, h, o);
+  }
+
+  /** Ground for a road profile: shaped land, never under a causeway over sea or lake. */
+  private roadGround(x: number, y: number): number {
     const inside = this.coast.inside(x, y);
     const d = this.coast.dist(x, y, 4000);
-    if (!inside) return this.seabed(x, y, d);
-    const p = this.profile;
-    // Beach: 0.2 m at the waterline to about 1.4 m at `beach` metres, then easing to `top`.
-    let h = d < p.beach ? 0.2 + (1.2 * d) / p.beach : p.top - (p.top - 1.4) * Math.exp(-(d - p.beach) / 40);
-    if (this.header.kind !== 'atoll') {
-      const n = vnoise(x / ROLL_WAVE, y / ROLL_WAVE, this.seed) * 0.7 + vnoise(x / (ROLL_WAVE / 2.7), y / (ROLL_WAVE / 2.7), this.seed + 3) * 0.3;
-      h += ROLL_AMP * n * smooth(p.beach, p.beach + 60, d);
-      h = Math.max(h, 0.25);
-    }
-    const peak = this.peak(x, y);
-    // Peaks meet the sea in a cliff of at most SEA_CLIFF metres, then a walkable slope.
-    // Peak heights are data: where a peak's cone still stands high at the coast (the Southern
-    // Alps sit 50–120 m from the west coast in world.json), it meets the sea as a cliff.
-    if (peak > h) h += (peak - h) * smooth(0, 5, d);
-    return h;
-  }
-
-  /** MAP-SPEC v2 peak shape; overlapping peaks take the highest. */
-  peak(x: number, y: number): number {
-    let peak = 0;
-    for (const k of this.file.peaks) {
-      const r = Math.hypot(x - k.x, y - k.y);
-      if (r < k.radius) peak = Math.max(peak, k.gameM * (1 - r / k.radius) ** 1.5);
-    }
-    return peak;
-  }
-
-  private seabed(x: number, y: number, d: number): number {
-    if (this.lagoon?.inside(x, y)) {
-      // DESIGN: lagoons are shallow and sandy, 1–4 m.
-      const toReef = this.lagoon.dist(x, y, 400);
-      return -Math.min(4, 0.5 + Math.min(d, toReef) * 0.05);
-    }
-    // DESIGN: a short shelf, then a steady drop; atolls fall away fast outside the reef. Where
-    // an atoll's lagoon is open to the sea, the reef runs on under water along the lagoon ring.
-    const k = this.header.kind === 'atoll' ? 0.35 : 0.12;
-    const reef = this.lagoon ? this.lagoon.dist(x, y, d) : d;
-    return -Math.min(40, 0.5 + Math.min(d, reef) * k);
+    const o: Shaping = { toWater: 400 };
+    const h = this.ground(x, y, inside, d, inside ? this.cliffAt(x, y) : 0, inside ? this.mountain(x, y) : NO_MOUNTAIN, o);
+    if (o.water?.kind === 'lake') return o.water.level + CAUSEWAY_HEIGHT;
+    // Fords: a road crosses a river at its bed, never far under the water.
+    if (o.water?.kind === 'river') return Math.max(h, o.water.level - 0.25);
+    return Math.max(CAUSEWAY_HEIGHT, h);
   }
 
   private buildProfile(line: number[]): RoadProfile {
@@ -226,123 +496,289 @@ export class PlaceTerrain {
       const y = line[2 * seg + 1]! + (line[2 * seg + 3]! - line[2 * seg + 1]!) * f;
       xs[s] = x;
       ys[s] = y;
-      // Never below a causeway over sea or lake.
-      // Over a lake the road is a causeway just above the water (the natural ground under a
-      // lake is not its bed); elsewhere it follows the land, never lower than a sea causeway.
-      const k = this.lakes.findIndex((L) => L.inside(x, y));
-      h[s] = k >= 0 ? this.lakeLevel[k]! + CAUSEWAY_HEIGHT : Math.max(CAUSEWAY_HEIGHT, this.natural(x, y));
+      h[s] = this.roadGround(x, y);
     }
-    // Smooth, then limit the grade.
-    for (let pass = 0; pass < 3; pass++) for (let s = 1; s < n - 1; s++) h[s] = (h[s - 1]! + 2 * h[s]! + h[s + 1]!) / 4;
+    for (let pass = 0; pass < 4; pass++) for (let s = 1; s < n - 1; s++) h[s] = (h[s - 1]! + 2 * h[s]! + h[s + 1]!) / 4;
     limitGrade(h);
-    return { line, dist, h, x: xs, y: ys };
+    return { line, h, x: xs, y: ys };
   }
 
   /**
-   * Main-road height at a point: each road within reach pulls the ground to its profile, by a
-   * weight that is 1 on its carriageway and fades over ROAD_BLEND. Where roads meet, their
-   * profiles are averaged by weight, so junctions have no step.
+   * Main-road height at a point: each road within reach pulls the ground to its profile,
+   * 1 on the carriageway and fading over ROAD_BLEND; junctions average by weight.
    */
   private roadPull(x: number, y: number): { w: number; h: number; d: number } | null {
     const max = ROAD_HALF_WIDTH + BANK_REACH;
+    const hits = this.mainRoads.nearestPerLine(x, y, max, this.hits);
+    if (!hits.size) return null;
     let sw = 0, sh = 0, wMax = 0, dMin = Infinity;
-    for (const r of this.roads) {
-      const l = r.line;
-      let best = Infinity, bh = 0;
-      for (let i = 2; i < l.length; i += 2) {
-        const ax = l[i - 2]!, ay = l[i - 1]!, bx = l[i]!, by = l[i + 1]!;
-        if (x < Math.min(ax, bx) - max || x > Math.max(ax, bx) + max || y < Math.min(ay, by) - max || y > Math.max(ay, by) + max) continue;
-        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
-        let t = L2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / L2 : 0;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        const d = Math.hypot(x - ax - t * dx, y - ay - t * dy);
-        if (d >= best) continue;
-        best = d;
-        const f = (r.dist[i / 2 - 1]! + t * Math.sqrt(L2)) / PROFILE_STEP, s = Math.min(r.h.length - 2, Math.floor(f));
-        bh = r.h[s]! + (r.h[s + 1]! - r.h[s]!) * Math.min(1, f - s);
-      }
-      if (best >= max) continue;
-      const w = 1 - smooth(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + ROAD_BLEND, best);
-      // Squared, so the road you stand on dominates; ε keeps far roads from dividing by zero.
+    for (const hit of hits.values()) {
+      const r = this.roads[hit.line]!;
+      const f = hit.along / PROFILE_STEP, s = Math.min(r.h.length - 2, Math.floor(f));
+      const bh = r.h[s]! + (r.h[s + 1]! - r.h[s]!) * Math.min(1, f - s);
+      const w = 1 - smooth(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + ROAD_BLEND, hit.d);
       const k = w * w + 1e-6;
       sw += k;
       sh += k * bh;
       wMax = Math.max(wMax, w);
-      dMin = Math.min(dMin, best);
+      dMin = Math.min(dMin, hit.d);
     }
-    return sw > 0 ? { w: wMax, h: sh / sw, d: dMin } : null;
+    return { w: wMax, h: sh / sw, d: dMin };
   }
+
+  // ---------------------------------------------------------------------------
+  // Queries
 
   sample(x: number, y: number): TerrainSample {
     const inside = this.coast.inside(x, y);
     const cd = this.coast.dist(x, y, 4000);
     const coast = inside ? cd : -cd;
-    let h = this.natural(x, y);
+    const cliff = inside ? this.cliffAt(x, y) : 0;
+    const m = inside ? this.mountain(x, y) : NO_MOUNTAIN;
+    const o: Shaping = { toWater: 400 };
+    let h = this.ground(x, y, inside, cd, cliff, m, o);
+    const lake = o.lake;
+
+    // Main roads: graded profile on the carriageway; the land beside it is cut or filled
+    // at BANK_SLOPE at most, blended with a smooth minimum so there is no crease.
+    let roadD = 200;
+    if (this.roads.length) {
+      const road = this.roadPull(x, y);
+      if (road) {
+        h = h + (road.h - h) * road.w;
+        const e = Math.max(0, road.d - ROAD_HALF_WIDTH) * BANK_SLOPE + 0.3;
+        if (lake === undefined && inside && o.water?.kind !== 'river' && road.w < 1) {
+          const k = Math.min(1.5, e);
+          h = smax(smin(h, road.h + e, k), road.h - e, k);
+        }
+        roadD = road.d;
+      }
+    }
+    // Summits keep their exact data height (MAP-SPEC), except under a road or water.
+    // Summits keep their data height (MAP-SPEC) and stay climbable, except under a road or water.
+    if (inside && lake === undefined && !o.water && roadD > ROAD_HALF_WIDTH + 2 && m.summit < 1) {
+      const keep = this.summitFloor(x, y);
+      if (keep > h) h = smax(h, keep, 1.5);
+    }
+
+    // Signed distances for road paint and grip.
+    const rh = this.mainRoads.nearest(x, y, 200);
+    const road = rh ? rh.d * rh.side : 200;
+    const th = this.tracks.nearest(x, y, 200);
+    const track = th ? th.d * th.side : 200;
+
+    let water = o.water;
+    if (!water && h < 0) water = { level: 0, kind: 'sea' };
+    if (water && water.level <= h) water = undefined;
+
     let surface: Surface;
-    let lake: number | undefined;
-    // Peaks are data: the shaping below (lake shores, road banks) never lowers them, except on a road.
-    let peakFloor = inside ? this.peak(x, y) * smooth(0, 5, cd) : 0;
-    if (inside) {
-      for (let k = 0; k < this.lakes.length; k++) {
-        const L = this.lakes[k]!;
-        if (!L.inside(x, y)) continue;
-        lake = this.lakeLevel[k]!;
-        const dl = L.dist(x, y, 200);
-        h = Math.min(h, lake - Math.min(6, 0.4 + dl * 0.08));
-        peakFloor = 0;
-        break;
-      }
-    }
-    // Lake shores rise from the water at no more than BANK_SLOPE.
-    if (inside && lake === undefined) {
-      for (let k = 0; k < this.lakes.length; k++) {
-        const rise = h - (this.lakeLevel[k]! + 0.5);
-        if (rise <= 0) continue;
-        const dl = this.lakes[k]!.dist(x, y, rise / BANK_SLOPE);
-        if (dl < rise / BANK_SLOPE) h = this.lakeLevel[k]! + 0.5 + dl * BANK_SLOPE;
-      }
-    }
-    // Main roads: flattened profile on the carriageway, blended into the land beside it.
-    const reach = ROAD_HALF_WIDTH + BANK_REACH;
-    const road = this.mainRoads.empty || this.mainRoads.dist(x, y, reach) >= reach ? null : this.roadPull(x, y);
-    if (road) {
-      h = h + (road.h - h) * road.w;
-      // Cut and fill: the land beside a road never rises or falls faster than BANK_SLOPE from it.
-      const e = Math.max(0, road.d - ROAD_HALF_WIDTH) * BANK_SLOPE;
-      if (lake === undefined && inside) h = Math.min(road.h + e, Math.max(road.h - e, h));
-      peakFloor *= 1 - road.w;
-    }
-    if (peakFloor > 0 && peakFloor > h) h = peakFloor;
-    if (road && road.d < ROAD_HALF_WIDTH) surface = Surface.Road;
-    else if (lake !== undefined && h < lake) surface = Surface.Lake;
-    else if (h < 0) surface = !inside && this.lagoon?.inside(x, y) ? Surface.Lagoon : Surface.DeepSea;
-    else if (!this.tracks.empty && this.tracks.dist(x, y, TRACK_HALF_WIDTH) < TRACK_HALF_WIDTH) surface = Surface.Track;
+    if (rh && rh.d < ROAD_HALF_WIDTH) surface = Surface.Road;
+    else if (water) surface = water.kind === 'lake' ? Surface.Lake : water.kind === 'river' ? Surface.River : !inside && this.lagoon?.inside(x, y) ? Surface.Lagoon : Surface.DeepSea;
+    else if (th && th.d < TRACK_HALF_WIDTH) surface = Surface.Track;
     else if (h > this.snowline) surface = Surface.Snow;
-    else if (coast < this.profile.beach && h < 1.6) surface = Surface.Beach;
+    else if (cliff > 0.5 && cd < 8) surface = Surface.Rock;
+    else if (o.toWater < 3) surface = Surface.Gravel;
+    else if (o.toWater < 10 && h < 1.5 + (lake ?? 0)) surface = Surface.Mud;
+    else if (coast < this.profile.beach && h < 1.8) surface = Surface.Beach;
     else surface = Surface.Grass;
-    return lake !== undefined ? { h, coast, surface, lake } : { h, coast, surface };
+    const out: TerrainSample = { h, coast, surface, toWater: o.toWater, cliff, mountain: m.h, road, track };
+    if (lake !== undefined) out.lake = lake;
+    if (water) out.water = water;
+    return out;
   }
 
   /** Heading (0 = north, clockwise) of the nearest main road within `max` metres, or null. */
   roadHeading(x: number, y: number, max = ROAD_HALF_WIDTH + 2): number | null {
-    if (this.mainRoads.empty || this.mainRoads.dist(x, y, max) >= max) return null;
-    let best = max, heading: number | null = null;
-    for (const r of this.roads) {
-      const l = r.line;
-      for (let i = 2; i < l.length; i += 2) {
-        const ax = l[i - 2]!, ay = l[i - 1]!, bx = l[i]!, by = l[i + 1]!;
-        if (x < Math.min(ax, bx) - max || x > Math.max(ax, bx) + max || y < Math.min(ay, by) - max || y > Math.max(ay, by) + max) continue;
-        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
-        let t = L2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / L2 : 0;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        const d = Math.hypot(x - ax - t * dx, y - ay - t * dy);
-        if (d < best) [best, heading] = [d, Math.atan2(dx, -dy)];
-      }
-    }
-    return heading;
+    const hit = this.mainRoads.nearest(x, y, max);
+    if (!hit) return null;
+    const l = this.mainRoads.lines[hit.line]!;
+    const i = hit.seg * 2;
+    return Math.atan2(l[i + 2]! - l[i]!, -(l[i + 3]! - l[i + 1]!));
   }
 
   height(x: number, y: number): number {
     return this.sample(x, y).h;
   }
+
+  /** Water level over a point (sea, lake or river) when it is above the ground, else null. */
+  waterAt(x: number, y: number): Water | null {
+    return this.sample(x, y).water ?? null;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Rivers, traced once at build time
+
+/** DESIGN: lakes larger than this (game m²) drain to the sea by a river. */
+const RIVER_MIN_LAKE_AREA = 2500;
+
+/**
+ * Trace a river from each larger lake's outlet to the sea, along low ground: a least-cost
+ * path on a coarse grid (cost grows with height and with any climb), smoothed and given a
+ * gentle meander. Where a river reaches an earlier one, it joins it. Levels fall steadily
+ * from the lake to the sea. DESIGN: the real drainage is close for the Southern Alps lakes
+ * (east and south to the Pacific); VERIFY river by river.
+ */
+export function traceRivers(header: PlaceHeader, file: PlaceFile): River[] {
+  if (!file.lakes.length || header.kind === 'atoll') return [];
+  const t = new PlaceTerrain(header, { ...file, rivers: [] }, { noRoads: true });
+  const G = 40;
+  const [bx0, by0, bx1, by1] = header.bounds;
+  const x0 = bx0 - G, y0 = by0 - G;
+  const W = Math.ceil((bx1 - bx0) / G) + 3, H = Math.ceil((by1 - by0) / G) + 3;
+  const hgt = new Float32Array(W * H), kind = new Int8Array(W * H); // 0 sea, 1 land, 2+k lake, −1 upper slopes of a peak
+  for (let j = 0; j < H; j++)
+    for (let i = 0; i < W; i++) {
+      const x = x0 + i * G, y = y0 + j * G, c = j * W + i;
+      if (!t.coast.inside(x, y)) continue;
+      const k = t.lakeAt(x, y);
+      kind[c] = k >= 0 ? 2 + k : 1;
+      hgt[c] = k >= 0 ? t.lakeLevel[k]! : t.base(x, y);
+      // Rivers keep off the upper flanks of peaks: a valley there would cut the summit off.
+      if (k < 0 && t.mountain(x, y).summit < 0.45) kind[c] = -1;
+    }
+  // Dijkstra from the sea inland: cost of the river flowing from n down to c.
+  const cost = new Float32Array(W * H).fill(Infinity), next = new Int32Array(W * H).fill(-1);
+  const heap: Array<[number, number]> = [];
+  const push = (c: number, v: number): void => {
+    heap.push([v, c]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p]![0] <= heap[i]![0]) break;
+      [heap[p], heap[i]] = [heap[i]!, heap[p]!];
+      i = p;
+    }
+  };
+  const pop = (): [number, number] => {
+    const top = heap[0]!, last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l]![0] < heap[m]![0]) m = l;
+        if (r < heap.length && heap[r]![0] < heap[m]![0]) m = r;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i]!, heap[m]!];
+        i = m;
+      }
+    }
+    return top;
+  };
+  for (let c = 0; c < W * H; c++)
+    if (kind[c] === 0) {
+      const i = c % W, j = (c - i) / W;
+      // Only sea cells touching land start a river mouth.
+      let coastal = false;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const ni = i + di, nj = j + dj;
+        if (ni >= 0 && nj >= 0 && ni < W && nj < H && kind[nj * W + ni] === 1) coastal = true;
+      }
+      if (coastal) {
+        cost[c] = 0;
+        push(c, 0);
+      }
+    }
+  const N8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+  while (heap.length) {
+    const [v, c] = pop();
+    if (v > cost[c]!) continue;
+    if (kind[c]! >= 2) continue; // lakes are destinations, not passages
+    const i = c % W, j = (c - i) / W;
+    for (const [di, dj] of N8) {
+      const ni = i + di, nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= W || nj >= H) continue;
+      const n = nj * W + ni;
+      if (kind[n] === 0 || kind[n] === -1) continue;
+      const len = Math.hypot(di, dj) * G;
+      const climb = Math.max(0, hgt[c]! - hgt[n]!); // water would flow uphill from n to c
+      const nv = v + len * (1 + Math.max(0, hgt[n]!) / 25) + climb * 400;
+      if (nv < cost[n]!) {
+        cost[n] = nv;
+        next[n] = c;
+        push(n, nv);
+      }
+    }
+  }
+  // Lakes by size, largest first; each river starts at the lake's cheapest shore cell.
+  const order = file.lakes
+    .map((poly, k) => ({ k, area: Math.abs(ringArea(poly[0]!)) }))
+    .filter((l) => l.area >= RIVER_MIN_LAKE_AREA)
+    .sort((a, b) => b.area - a.area);
+  const used = new Map<number, { river: number; vertex: number }>();
+  const rivers: River[] = [];
+  for (const { k, area } of order) {
+    let start = -1, best = Infinity;
+    for (let c = 0; c < W * H; c++) {
+      if (kind[c] !== 2 + k) continue;
+      const i = c % W, j = (c - i) / W;
+      for (const [di, dj] of N8) {
+        const n = (j + dj) * W + (i + di);
+        if (kind[n] === 1 && cost[n]! < best) [best, start] = [cost[n]!, n];
+      }
+    }
+    if (start < 0 || !Number.isFinite(best)) continue;
+    const cells: number[] = [];
+    let join: { river: number; vertex: number } | null = null;
+    for (let c = start; c >= 0 && kind[c] !== 0; c = next[c]!) {
+      const u = used.get(c);
+      if (u) {
+        join = u;
+        break;
+      }
+      cells.push(c);
+      if (kind[c]! >= 2) break; // reached another lake: it continues from there
+    }
+    if (cells.length < 3) continue;
+    // Centre line: cell centres, smoothed (Chaikin), with a gentle meander.
+    let pts: Array<[number, number]> = cells.map((c) => [x0 + (c % W) * G, y0 + Math.floor(c / W) * G]);
+    if (join) {
+      const r = rivers[join.river]!;
+      pts.push([r.line[join.vertex * 2]!, r.line[join.vertex * 2 + 1]!]);
+    } else {
+      // Run on to the coast.
+      const last = cells[cells.length - 1]!, n = next[last]!;
+      if (n >= 0) pts.push([x0 + (n % W) * G, y0 + Math.floor(n / W) * G]);
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      const q: Array<[number, number]> = [pts[0]!];
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [ax, ay] = pts[i]!, [bx, by] = pts[i + 1]!;
+        q.push([ax * 0.75 + bx * 0.25, ay * 0.75 + by * 0.25], [ax * 0.25 + bx * 0.75, ay * 0.25 + by * 0.75]);
+      }
+      q.push(pts[pts.length - 1]!);
+      pts = q;
+    }
+    let along = 0;
+    pts = pts.map(([x, y], i) => {
+      if (i > 0) along += Math.hypot(x - pts[i - 1]![0], y - pts[i - 1]![1]);
+      if (i === 0 || i === pts.length - 1) return [x, y];
+      const [px, py] = pts[i - 1]!, [nx, ny] = pts[i + 1]!;
+      const dx = nx - px, dy = ny - py, l = Math.hypot(dx, dy) || 1;
+      const m = 11 * noise2(along / 160, k * 7.7, 41) * smooth(0, 60, along);
+      return [x + (-dy / l) * m, y + (dx / l) * m];
+    });
+    const lens = [0];
+    for (let i = 1; i < pts.length; i++) lens.push(lens[i - 1]! + Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]));
+    const total = lens[lens.length - 1]!;
+    const top = t.lakeLevel[k]!;
+    const end = join ? Math.min(top - 0.2, rivers[join.river]!.level[join.vertex]!) : 0.12;
+    const level = lens.map((s) => Math.round((top - 0.15 + (end - top + 0.15) * (s / total) ** 0.9) * 100) / 100);
+    const idx = rivers.length;
+    const line = pts.flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
+    rivers.push({ lake: k, line, level, width: Math.round(Math.min(14, 6 + Math.sqrt(area) / 25)) });
+    // Remember the cells, so later rivers join this one at its nearest vertex.
+    cells.forEach((c) => {
+      const cx = x0 + (c % W) * G, cy = y0 + Math.floor(c / W) * G;
+      let bv = 0, bd = Infinity;
+      for (let v = 0; v < pts.length; v++) {
+        const dd = Math.hypot(pts[v]![0] - cx, pts[v]![1] - cy);
+        if (dd < bd) [bd, bv] = [dd, v];
+      }
+      used.set(c, { river: idx, vertex: bv });
+    });
+  }
+  return rivers;
 }
