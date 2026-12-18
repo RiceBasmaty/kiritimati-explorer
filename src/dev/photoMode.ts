@@ -137,7 +137,26 @@ function placePreset(game: Game, name: string): ShotPreset | null {
   };
 }
 
-export async function runPhotoMode(game: Game, name: string): Promise<void> {
+/**
+ * The fixed review views, the same every round (place-local metres; see placePreset).
+ * DESIGN: chosen from the data: the pass is the main road with the most relief within 250 m
+ * (the road west from Christchurch, VERIFY that it is Arthur's Pass); the Tekapo shallows are
+ * 0.3 m deep; Betio has the lagoon 12 m north.
+ */
+export const REVIEW_VIEWS: Readonly<Record<string, string>> = {
+  'review:1': 'place:nz:eye:Christchurch',
+  'review:2': 'place:nz:view:-614,1110,1.7,-732,1202,12',
+  'review:3': 'place:nz:view:-793,1687,2.6,-783,1662,0.8:jeep@-786,1670,70',
+  'review:4': 'place:nz:view:-1776,2274,95,-1536,2174,0',
+  'review:5': 'place:nz:top:-2399,-142,717,3079',
+  'review:6': 'place:tarawa:view:-427,436,1.7,-416,408,0.6:moped@-419,423,80',
+  'review:road-near': 'place:nz:view:45,1219,1.7,52,1205,0',
+  'review:road-mid': 'place:nz:view:62,1232,12,50,1206,0',
+  'review:road-far': 'place:nz:view:140,1290,60,50,1206,0',
+};
+
+export async function runPhotoMode(game: Game, requested: string): Promise<void> {
+  const name = REVIEW_VIEWS[requested] ?? requested;
   if ((name.startsWith('place:') || name.startsWith('show:')) && game.world instanceof OpenWorld) {
     // Ground heights for the eye-level pose need the place loaded first.
     const id = name.startsWith('show:') ? ({ 'show:boat': 'norfolk', 'show:cars': 'nz', 'show:moped': 'tarawa' } as Record<string, string>)[name] ?? '' : name.split(':')[1]!;

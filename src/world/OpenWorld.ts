@@ -90,6 +90,8 @@ export class OpenWorld implements WorldView {
   colliders: readonly Collider[] = [];
   sheltered: readonly ShelteredRegion[] = [];
   private readonly silhouettes = new Map<string, THREE.Mesh>();
+  /** Silhouettes further than this are hidden (m): the game sets it to the fog's far distance. */
+  silhouetteRange = Infinity;
   private readonly loaded = new Map<string, LoadedPlace>();
   private readonly loading = new Map<string, Promise<void>>();
   private readonly worker: Worker;
@@ -238,6 +240,11 @@ export class OpenWorld implements WorldView {
     for (const [id] of this.loaded) {
       const d = near.find((n) => n.header.id === id)?.d ?? Infinity;
       if (!want.includes(id) && d > UNLOAD_BEYOND) this.unload(id);
+    }
+    // Silhouettes past the fog are invisible anyway: skip their draw calls.
+    for (const m of this.coords.maps) {
+      const sil = this.silhouettes.get(m.place.id);
+      if (sil) sil.visible = !this.loaded.get(m.place.id)?.ready && m.boxDistance(x - m.place.x, z - m.place.y) < this.silhouetteRange;
     }
     this.schedule();
   }
@@ -608,9 +615,9 @@ function riverMesh(t: PlaceTerrain): THREE.Mesh | null {
   return m;
 }
 
-/** Flat water at each lake's level. */
+/** Flat water at each lake's level: every lake of a place in one mesh (one draw call). */
 function lakeMeshes(t: PlaceTerrain): THREE.Mesh[] {
-  const out: THREE.Mesh[] = [];
+  const pos: number[] = [];
   t.file.lakes.forEach((poly, k) => {
     const ring = (r: ArrayLike<number>): THREE.Vector2[] => {
       const v: THREE.Vector2[] = [];
@@ -622,20 +629,19 @@ function lakeMeshes(t: PlaceTerrain): THREE.Mesh[] {
     const tris = THREE.ShapeUtils.triangulateShape(outer, holes);
     const all = [outer, ...holes].flat();
     const level = t.lakeLevel[k]!;
-    const pos: number[] = [];
     for (const [a, b, c] of tris) {
       const A = all[a!]!, B = all[b!]!, C = all[c!]!;
       // Upward winding (y up, z south).
       const up = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y) > 0;
       for (const P of up ? [A, B, C] : [A, C, B]) pos.push(P.x, level, P.y);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, WATER_MATERIAL);
-    m.name = `lake:${t.header.id}:${k}`;
-    m.renderOrder = 1;
-    out.push(m);
   });
-  return out;
+  if (!pos.length) return [];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, WATER_MATERIAL);
+  m.name = `lakes:${t.header.id}`;
+  m.renderOrder = 1;
+  return [m];
 }

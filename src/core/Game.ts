@@ -48,6 +48,8 @@ const ASHORE_RANGE = 40;
 /** Back aboard from within this distance of the hull; further, the boat comes to the nearest water. */
 const BOARD_RANGE = 14;
 const CALL_BOAT_RANGE = 200;
+/** Parked vehicles are drawn within this distance of the player (m, × quality detail). */
+const VEHICLE_DRAW = 450;
 
 /** What the player is doing: sailing, on foot, or driving a vehicle. */
 export type Mode = 'boat' | 'foot' | 'drive';
@@ -348,7 +350,13 @@ export class Game {
     const ground = (x: number, z: number): number => this.world.groundAt(x, z) ?? 0;
     // Keep the camera above both the water and the ground.
     const floor = (x: number, z: number): number => Math.max(heightAt(x, z), this.world.groundAt(x, z) ?? -1e9);
-    for (const v of this.vehicles) v.render(v === this.driving ? alpha : 1, dt, ground, this.chase.camera);
+    // Parked vehicles past VEHICLE_DRAW are a few pixels: hidden and not animated.
+    const far = VEHICLE_DRAW * this.quality.level.detailDistance;
+    for (const v of this.vehicles) {
+      const show = v === this.driving || Math.hypot(v.state.x - pos.x, v.state.z - pos.z) < far;
+      if (v.model) v.model.object.visible = show;
+      if (show) v.render(v === this.driving ? alpha : 1, dt, ground, this.chase.camera);
+    }
     if (this.mode === 'drive' && this.driving) {
       const v = this.driving;
       v.wheelPoints().forEach((w, i) => {
@@ -369,6 +377,7 @@ export class Game {
     this.fx.update(dt);
     const cam = this.chase.camera;
     this.sky.update(cam, dt, this.windSample.dirX, this.windSample.dirZ, this.windSample.strength);
+    if (this.world instanceof OpenWorld && this.scene.fog instanceof THREE.Fog) this.world.silhouetteRange = this.scene.fog.far;
     this.world.update(dt, this.time, this.streamFocus?.x ?? pos.x, this.streamFocus?.z ?? pos.z);
     this.birds.update(dt, pos.x, pos.z, this.world.loadedCentres());
 
