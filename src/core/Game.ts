@@ -184,8 +184,9 @@ export class Game {
   }
 
   async init(): Promise<void> {
-    const world = await OpenWorld.load(this.scene, { onChange: () => this.seabed.invalidate() });
+    const world = await OpenWorld.load(this.scene, { onChange: () => this.seabed.invalidate(), renderer: this.renderer });
     this.world = world;
+    world.vegetation.detail = this.quality.level.detailDistance;
     // Start where the voyage starts (the timed sailing route), or off a chosen place.
     const route = world.index.testRoutes.find((r) => r.mode === 'boat')?.path;
     const fromRoute = route && route.length > 1 ? { x: route[0]![0], z: route[0]![1], heading: Math.atan2(route[1]![0] - route[0]![0], -(route[1]![1] - route[0]![1])) } : null;
@@ -228,6 +229,7 @@ export class Game {
     this.sky.setCloudLayers(level.cloudLayers);
     this.seabed.setResolution(level.seabedResolution);
     this.culler.factor = level.detailDistance;
+    if (this.world instanceof OpenWorld) this.world.vegetation.detail = level.detailDistance;
     this.post.setQuality(level);
     this.onResize();
     if (emit) this.events.emit('quality:changed', { level, reason });

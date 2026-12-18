@@ -159,6 +159,8 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
     game.world.update(1, 0, game.streamFocus.x, game.streamFocus.z);
     await game.world.settled();
   }
+  // Plants and rocks around the focus too (the game loop keeps the world updating).
+  if (game.world instanceof OpenWorld && !preset.noFog) await game.world.vegetation.settled();
 
   if (preset.camera.kind === 'fixed') game.chase.override = preset.camera;
   else game.chase.setOrbit(preset.camera.yaw, preset.camera.pitch, preset.camera.distance);

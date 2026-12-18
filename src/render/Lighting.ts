@@ -15,6 +15,7 @@ import { sunDirection, type TimeOfDay } from '../style/timeOfDay';
 
 /** Shadows reach this far from the camera (m): past it, baked occlusion and haze carry depth. */
 const SHADOW_FAR = 600;
+/** Cascades at full quality; laptops use two (`setShadowMapSize`). */
 const CASCADES = 3;
 
 const LIT = [THREE.MeshLambertMaterial, THREE.MeshStandardMaterial, THREE.MeshPhysicalMaterial, THREE.MeshToonMaterial, THREE.MeshPhongMaterial];
@@ -33,7 +34,11 @@ export class Lighting {
   readonly csmRoot = new THREE.Group();
   private csm: CSM | null = null;
   private readonly dir = new THREE.Vector3();
-  private readonly adopted = new WeakSet<THREE.Material>();
+  /** Each adopted material's own onBeforeCompile, and the cascade set it was adopted into. */
+  private readonly adopted = new WeakMap<THREE.Material, { own: THREE.Material['onBeforeCompile']; gen: number }>();
+  private gen = 0;
+  private cascades = CASCADES;
+  private camera: THREE.PerspectiveCamera | null = null;
   private mapSize = 2048;
   private cameraKey = '';
   private tod: TimeOfDay;
@@ -50,12 +55,15 @@ export class Lighting {
 
   /** Start the cascades for the camera that renders the scene. */
   attachCamera(camera: THREE.PerspectiveCamera): void {
+    this.camera = camera;
     this.csm?.remove();
     this.csm?.dispose();
+    this.gen++;
+    this.cameraKey = '';
     this.csm = new CSM({
       camera,
       parent: this.csmRoot,
-      cascades: CASCADES,
+      cascades: this.cascades,
       maxFar: SHADOW_FAR,
       mode: 'practical',
       shadowMapSize: this.mapSize || 1024,
@@ -91,9 +99,21 @@ export class Lighting {
     globalUniforms.uRimStrength.value = tod.rimStrength;
   }
 
-  /** Shadow map size per cascade; 0 disables shadows (the sun still lights). */
+  /**
+   * Shadow map size per cascade; 0 disables shadows (the sun still lights). Maps of 1024 or
+   * less (laptops) use two cascades: a third costs a full pass over every shadow caster.
+   */
   setShadowMapSize(size: number): void {
     this.mapSize = size;
+    const cascades = size > 0 && size <= 1024 ? 2 : CASCADES;
+    if (cascades !== this.cascades) {
+      this.cascades = cascades;
+      if (this.camera) {
+        this.attachCamera(this.camera);
+        this.adoptMaterials();
+        return;
+      }
+    }
     if (!this.csm) return;
     this.csm.lights.forEach((l, i) => {
       l.castShadow = size > 0;
@@ -103,7 +123,7 @@ export class Lighting {
         l.shadow.map = null;
       }
       // Bias grows with each cascade's texel size: no acne at a low sun, no floating shadows near.
-      l.shadow.normalBias = [0.04, 0.12, 0.35][i] ?? 0.5;
+      l.shadow.normalBias = (this.cascades === 2 ? [0.06, 0.35] : [0.04, 0.12, 0.35])[i] ?? 0.5;
       l.shadow.radius = 2;
     });
     this.csm.shadowMapSize = Math.max(size, 256);
@@ -147,9 +167,12 @@ export class Lighting {
   }
 
   private adopt(m: THREE.Material): void {
-    if (this.adopted.has(m) || !LIT.some((k) => m instanceof k)) return;
-    this.adopted.add(m);
-    const own = m.onBeforeCompile;
+    const was = this.adopted.get(m);
+    if (was?.gen === this.gen || !LIT.some((k) => m instanceof k)) return;
+    // Adopted into an older cascade set: start again from the material's own hook.
+    const own = was ? was.own : m.onBeforeCompile;
+    if (was) m.onBeforeCompile = own;
+    this.adopted.set(m, { own, gen: this.gen });
     this.csm!.setupMaterial(m);
     const cascades = m.onBeforeCompile;
     m.onBeforeCompile = (shader, renderer) => {

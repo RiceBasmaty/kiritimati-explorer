@@ -13,6 +13,7 @@ import { stylisedMaterial } from '../style/materials';
 import { color, shade } from '../style/palette';
 import { SEABED_LAYER } from '../kit/terrain';
 import { type Collider, polygonCollider } from './colliders';
+import { Vegetation } from './scatter/Vegetation';
 import { WorldCoords } from './coords';
 import type { PlaceFile, PlaceHeader, WorldIndex } from './data/format';
 import { PlaceTerrain, Surface } from './terrain/PlaceTerrain';
@@ -79,6 +80,8 @@ export interface OpenWorldOptions {
   onChange?: () => void;
   /** Base URL of the world files (Vite base + "world/"). */
   base?: string;
+  /** For baking plant impostors; without it far plants are not drawn. */
+  renderer?: THREE.WebGLRenderer;
 }
 
 export class OpenWorld implements WorldView {
@@ -90,6 +93,7 @@ export class OpenWorld implements WorldView {
   private readonly loaded = new Map<string, LoadedPlace>();
   private readonly loading = new Map<string, Promise<void>>();
   private readonly worker: Worker;
+  readonly vegetation: Vegetation;
   private inFlight = 0;
   private acc = Infinity;
   private player = { x: 0, z: 0 };
@@ -122,6 +126,8 @@ export class OpenWorld implements WorldView {
       }
     }
     this.worker = new Worker(new URL('./terrain/terrain.worker.ts', import.meta.url), { type: 'module' });
+    this.vegetation = new Vegetation(opts.renderer ?? null);
+    this.root.add(this.vegetation.group);
     this.worker.onmessage = (e: MessageEvent<WorkerOut>) => this.onTile(e.data);
   }
 
@@ -161,8 +167,9 @@ export class OpenWorld implements WorldView {
     return a ? a.p.terrain.roadHeading(a.lx, a.ly) : null;
   }
 
-  obstaclesNear(): readonly Collider[] {
-    return [];
+  /** Trees and boulders near a world point (buildings and landmarks will join them). */
+  obstaclesNear(x: number, z: number, r: number): readonly Collider[] {
+    return this.vegetation.obstaclesNear(x, z, r);
   }
 
   loadedCentres(): ReadonlyArray<{ x: number; z: number }> {
@@ -185,6 +192,7 @@ export class OpenWorld implements WorldView {
 
   update(dt: number, _time: number, x: number, z: number): void {
     this.player = { x, z };
+    this.vegetation.update(dt, x, z);
     this.acc += dt;
     if (this.acc < 0.2) return;
     this.acc = 0;
@@ -206,6 +214,7 @@ export class OpenWorld implements WorldView {
       const file = (await res.json()) as PlaceFile;
       const terrain = new PlaceTerrain(header, file);
       this.worker.postMessage({ type: 'place', header, file } satisfies WorkerIn);
+      this.vegetation.addPlace(header, file);
       const group = new THREE.Group();
       group.name = `place:${id}`;
       group.position.set(header.x, 0, header.y);
@@ -243,6 +252,7 @@ export class OpenWorld implements WorldView {
     this.root.remove(p.group);
     this.loaded.delete(id);
     this.worker.postMessage({ type: 'drop', id } satisfies WorkerIn);
+    this.vegetation.dropPlace(id);
     const s = this.silhouettes.get(id);
     if (s) s.visible = true;
     this.refreshDerived();
@@ -442,7 +452,7 @@ export class OpenWorld implements WorldView {
   }
 
   /** Counts for the debug panel. */
-  stats(): { places: number; tiles: number; triangles: number; pending: number } {
+  stats(): { places: number; tiles: number; triangles: number; pending: number; plants: ReturnType<Vegetation['stats']> } {
     let tiles = 0, tris = 0;
     for (const p of this.loaded.values())
       for (const t of p.tiles.values())
@@ -450,7 +460,7 @@ export class OpenWorld implements WorldView {
           tiles++;
           tris += (t.mesh.geometry.index?.count ?? 0) / 3;
         }
-    return { places: this.loaded.size, tiles, triangles: tris, pending: this.inFlight };
+    return { places: this.loaded.size, tiles, triangles: tris, pending: this.inFlight, plants: this.vegetation.stats() };
   }
 
   dispose(): void {
@@ -461,6 +471,7 @@ export class OpenWorld implements WorldView {
     }
     this.root.removeFromParent();
     this.worker.terminate();
+    this.vegetation.dispose();
   }
 }
 
