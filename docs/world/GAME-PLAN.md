@@ -20,7 +20,7 @@ A browser game. You sail a wooden boat from Sydney to Kiribati, land on real Pac
 | Vehicles | The boat is home. Bigger islands have a 4x4 waiting at the harbour, small islands are explored on foot or by moped |
 | OpenStreetMap | A reference for street shape, building types and land use. Not copied whole |
 | Variety | 12 landscape types, about 7 building kits, one signature card per place |
-| Surfaces | Colour blends and small props. No image textures |
+| Surfaces | Colour blends and small props. Models stay texture-free. Terrain may use small tiling detail textures, 1 MB in total, generated in the repo or CC0, each listed in `CREDITS.md` (Dmitry, 18 Dec 2026). Terrain colours per landscape type live in `src/palettes/<type>.json` |
 | Hosting | Static site, progress saved in the browser, no backend |
 
 This replaces the earlier plan of 1:1 land in a 313 × 389 km world.

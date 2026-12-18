@@ -1,0 +1,27 @@
+{
+  "name": "pine-cliff",
+  "about": "Norfolk-type high islands: green pasture, pines, red volcanic soil and cliffs.",
+  "places": [
+    "norfolk"
+  ],
+  "kinds": [
+    "high",
+    "ice"
+  ],
+  "lushGrass": "#6ea84b",
+  "dryGrass": "#a9ae60",
+  "tussock": "#97a058",
+  "dirt": "#94603f",
+  "gravel": "#9c9183",
+  "rock": "#7f7772",
+  "scree": "#978c82",
+  "sand": "#eedfbb",
+  "wetSand": "#c2b08c",
+  "mud": "#6a4a34",
+  "snow": "#f3f5f7",
+  "road": "#5a5c60",
+  "track": "#9a6a48",
+  "dryness": 0.2,
+  "tussockFrom": 60,
+  "tussockTo": 200
+}

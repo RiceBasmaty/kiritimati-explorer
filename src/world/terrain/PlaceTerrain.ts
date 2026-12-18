@@ -28,6 +28,8 @@ export const CAUSEWAY_HEIGHT = 0.9;
 export const BANK_SLOPE = 0.35;
 /** Steepest climb from a summit down to ground that was cut lower (about 33°). */
 const SUMMIT_SLOPE = 0.65;
+/** Largest spur and gully relief on a mountain flank (m). */
+const SPUR_MAX = 20;
 /** Slope of the ground where a range meets a beach (about 29°). */
 const COAST_RAMP = 0.55;
 const BANK_REACH = 150;
@@ -168,7 +170,7 @@ export class PlaceTerrain {
   readonly ridges: Ridge[] = [];
   private readonly roads: RoadProfile[] = [];
   private readonly profile: (typeof PROFILE)[keyof typeof PROFILE];
-  private readonly snowline: number;
+  readonly snowline: number;
   private readonly seed: number;
   private readonly cliffs: Array<{ index: EdgeIndex; height: number; strength: number }>;
   private readonly lakeBox: Array<[number, number, number, number]>;
@@ -242,7 +244,7 @@ export class PlaceTerrain {
    * its top. Where a lake, river, road or shore ramp has lowered a mountain, the summit still
    * stands at its data height and can be climbed.
    */
-  private summitFloor(x: number, y: number): number {
+  summitFloor(x: number, y: number): number {
     let top = 0;
     for (const k of this.file.peaks) {
       const r = Math.hypot(x - k.x, y - k.y);
@@ -276,7 +278,12 @@ export class PlaceTerrain {
       summit = Math.min(summit, r / k.radius);
       foot = Math.max(foot, smooth(k.radius * 2.4, k.radius * 0.8, r));
       if (r >= k.radius) continue;
-      const v = k.gameM * (1 - r / k.radius) ** 1.5;
+      // An irregular footprint: lobes and bays around the peak; the summit cone itself unchanged.
+      const a = Math.atan2(dy, dx);
+      const lobe = 1 + 0.3 * noise2(Math.cos(a) * 1.6 + k.x * 0.013, Math.sin(a) * 1.6 + k.y * 0.013, this.seed + 15);
+      const re = r * (1 + (lobe - 1) * smooth(0, k.radius * 0.35, r));
+      if (re >= k.radius) continue;
+      const v = k.gameM * (1 - re / k.radius) ** 1.5;
       if (v > best) {
         best = v;
         across = r;
@@ -311,7 +318,7 @@ export class PlaceTerrain {
     const spur = ridged(along / 95, across / 330, 4, s + 13) - 0.42;
     const breakup = fbm(x / 650, y / 650, 2, s + 14);
     const keep = smooth(0.06, 0.3, summit); // summits stay exact
-    const amp = Math.min(0.2 * best, 10) * keep;
+    const amp = Math.min(0.22 * best, SPUR_MAX) * keep;
     const h = best * (1 + 0.1 * breakup * keep) + amp * spur * 2;
     return { h: Math.max(0, h), foot, summit };
   }
@@ -634,8 +641,9 @@ export function traceRivers(header: PlaceHeader, file: PlaceFile): River[] {
       const k = t.lakeAt(x, y);
       kind[c] = k >= 0 ? 2 + k : 1;
       hgt[c] = k >= 0 ? t.lakeLevel[k]! : t.base(x, y);
-      // Rivers keep off the upper flanks of peaks: a valley there would cut the summit off.
-      if (k < 0 && t.mountain(x, y).summit < 0.45) kind[c] = -1;
+      // Rivers keep off the upper flanks of peaks, and off ground the summit floor would raise
+      // (a channel there would be a slot canyon).
+      if (k < 0 && (t.mountain(x, y).summit < 0.45 || t.summitFloor(x, y) > 8)) kind[c] = -1;
     }
   // Dijkstra from the sea inland: cost of the river flowing from n down to c.
   const cost = new Float32Array(W * H).fill(Infinity), next = new Int32Array(W * H).fill(-1);

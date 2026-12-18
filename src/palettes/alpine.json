@@ -1,0 +1,26 @@
+{
+  "name": "alpine",
+  "about": "South Island: alpine ranges, tussock basins and lakes. Greens and stone from the approved model palette (foliageLight, foliageDark, rock, sand), warmed for tussock country.",
+  "places": [
+    "nz"
+  ],
+  "kinds": [
+    "continent"
+  ],
+  "lushGrass": "#6f9f4a",
+  "dryGrass": "#a6a35c",
+  "tussock": "#b39d5e",
+  "dirt": "#9b7752",
+  "gravel": "#aaa294",
+  "rock": "#8f8a86",
+  "scree": "#a8a198",
+  "sand": "#e6d6b0",
+  "wetSand": "#b4a587",
+  "mud": "#6e5a43",
+  "snow": "#f3f5f7",
+  "road": "#585b60",
+  "track": "#9a7a55",
+  "dryness": 0.18,
+  "tussockFrom": 55,
+  "tussockTo": 105
+}

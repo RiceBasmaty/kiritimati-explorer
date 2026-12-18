@@ -7,10 +7,9 @@
  * Only the current place and its nearest neighbour keep geometry in memory.
  */
 import * as THREE from 'three';
-import { decalMaterial, stylisedMaterial } from '../style/materials';
-
-/** Roads sit on the ground: pulled forward in depth so they never flicker into it. */
-const ROAD_MATERIAL = decalMaterial('roads', 1);
+import { paletteFor } from '../palettes';
+import { setLodRanges, terrainMaterial, terrainUniforms } from '../render/terrainMaterial';
+import { stylisedMaterial } from '../style/materials';
 import { color, shade } from '../style/palette';
 import { SEABED_LAYER } from '../kit/terrain';
 import { type Collider, polygonCollider } from './colliders';
@@ -21,20 +20,24 @@ import type { WorkerIn, WorkerOut } from './terrain/terrain.worker';
 import type { ShelteredRegion, WorldView } from './WorldView';
 
 /** The smallest tile, in metres, aligned to the place origin. */
-export const TILE = 256;
+export const TILE = 128;
 /** Root quadtree blocks: tiles are this size far away and split towards the player. */
 const ROOT = 2048;
 /**
  * Detail by distance from the player to a tile (metres): node spacing, and the largest
- * tile that may carry it (64 nodes across from 8 m up, so far ground costs few draw calls).
+ * tile that may carry it (64 cells across). Nothing coarser than 8 m within 500 m. Each
+ * vertex eases to the next coarser detail before its ring ends (terrainMaterial), so
+ * swaps do not pop.
  */
 const LODS: ReadonlyArray<readonly [number, number, number]> = [
-  [160, 2, 256],
-  [480, 4, 256],
-  [1100, 8, 512],
-  [2400, 16, 1024],
-  [Infinity, 32, 2048],
+  [70, 2, 128],
+  [200, 4, 256],
+  [500, 8, 512],
+  [1200, 16, 1024],
+  [2800, 32, 2048],
+  [Infinity, 64, 2048],
 ];
+setLodRanges(LODS);
 /** Places whose coast is nearer than this are streamed in (at most MAX_PLACES of them). */
 const LOAD_WITHIN = 3000;
 const UNLOAD_BEYOND = 4200;
@@ -68,6 +71,7 @@ interface LoadedPlace {
   empty: Set<string>;
   colliders: Collider[];
   ready: boolean;
+  material: THREE.Material;
 }
 
 export interface OpenWorldOptions {
@@ -206,6 +210,8 @@ export class OpenWorld implements WorldView {
       group.name = `place:${id}`;
       group.position.set(header.x, 0, header.y);
       for (const lake of lakeMeshes(terrain)) group.add(lake);
+      const rivers = riverMesh(terrain);
+      if (rivers) group.add(rivers);
       this.root.add(group);
       const roots: Array<[number, number]> = [];
       const [x0, y0, x1, y1] = header.bounds;
@@ -218,7 +224,7 @@ export class OpenWorld implements WorldView {
         for (let i = 0; i < r.length; i += 2) pts.push([r[i]!, r[i + 1]!]);
         return polygonCollider(pts, header.x, header.y);
       });
-      this.loaded.set(id, { header, file, terrain, group, tiles: new Map(), wanted: new Set(), roots, empty: new Set(), colliders, ready: false });
+      this.loaded.set(id, { header, file, terrain, group, tiles: new Map(), wanted: new Set(), roots, empty: new Set(), colliders, ready: false, material: terrainMaterial(paletteFor(header)) });
       this.refreshDerived();
     })()
       .catch((err: unknown) => console.error(err))
@@ -231,7 +237,7 @@ export class OpenWorld implements WorldView {
     if (!p) return;
     for (const t of p.tiles.values()) t.mesh?.geometry.dispose();
     p.group.traverse((o) => {
-      if (o instanceof THREE.Mesh && o.material !== stylisedMaterial && o.material !== ROAD_MATERIAL) (o.material as THREE.Material).dispose();
+      if (o instanceof THREE.Mesh && o.material !== stylisedMaterial && o.material !== WATER_MATERIAL && !(o.material as THREE.Material).name.startsWith('terrain:')) (o.material as THREE.Material).dispose();
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
     this.root.remove(p.group);
@@ -325,20 +331,6 @@ export class OpenWorld implements WorldView {
   }
 
   private onTile(m: WorkerOut): void {
-    if (m.type === 'ribbons') {
-      const p = this.loaded.get(m.id);
-      if (!p || !m.positions.length) return;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
-      g.setAttribute('color', new THREE.BufferAttribute(m.colors, 3));
-      g.computeBoundingSphere();
-      const mesh = new THREE.Mesh(g, ROAD_MATERIAL);
-      mesh.name = `roads:${m.id}`;
-      mesh.receiveShadow = true;
-      p.group.add(mesh);
-      return;
-    }
     this.inFlight--;
     this.buildMs.push(m.ms);
     if (this.buildMs.length > 30) this.buildMs.shift();
@@ -346,17 +338,23 @@ export class OpenWorld implements WorldView {
     const t = p?.tiles.get(m.key);
     if (p && t) {
       t.state = 'ready';
-      if (m.positions.length) {
+      if (m.index.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
         g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
-        g.setAttribute('color', new THREE.BufferAttribute(m.colors, 3));
+        g.setAttribute('morph', new THREE.BufferAttribute(m.morph, 2));
+        g.setAttribute('ground', new THREE.BufferAttribute(m.ground, 4, true));
+        g.setAttribute('shore', new THREE.BufferAttribute(m.shore, 4, true));
+        g.setAttribute('paint', new THREE.BufferAttribute(m.paint, 4));
+        g.setIndex(new THREE.BufferAttribute(m.index, 1));
         g.computeBoundingSphere();
-        const mesh = new THREE.Mesh(g, stylisedMaterial);
+        const mesh = new THREE.Mesh(g, p.material);
         mesh.name = `tile:${m.id}:${m.key}`;
         mesh.receiveShadow = true;
         mesh.layers.enable(SEABED_LAYER);
         mesh.matrixAutoUpdate = false;
+        // Detail is centred on the player, in render space (the scene moves with the floating origin).
+        mesh.onBeforeRender = (_r, scene) => terrainUniforms.uLodCenter.value.set(this.player.x + scene.position.x, this.player.z + scene.position.z);
         p.group.add(mesh);
         mesh.updateMatrixWorld(true);
         t.mesh = mesh;
@@ -445,7 +443,7 @@ export class OpenWorld implements WorldView {
       for (const t of p.tiles.values())
         if (t.mesh) {
           tiles++;
-          tris += t.mesh.geometry.getAttribute('position').count / 3;
+          tris += (t.mesh.geometry.index?.count ?? 0) / 3;
         }
     return { places: this.loaded.size, tiles, triangles: tris, pending: this.inFlight };
   }
@@ -520,10 +518,47 @@ function silhouette(p: PlaceHeader): THREE.Mesh | null {
   return m;
 }
 
+/** Lakes and rivers: calm, a little see-through, so the shallow bed and the banks read. */
+const WATER_MATERIAL = new THREE.MeshLambertMaterial({ color: color('shallowWater').clone().lerp(color('deepWater'), 0.5), transparent: true, opacity: 0.82, depthWrite: true });
+WATER_MATERIAL.name = 'inland-water';
+
+/** River water: a ribbon along each river at its level, a little wider than the channel. */
+function riverMesh(t: PlaceTerrain): THREE.Mesh | null {
+  const rivers = t.file.rivers ?? [];
+  const pos: number[] = [], idx: number[] = [];
+  for (const r of rivers) {
+    const l = r.line, half = r.width / 2 + 1.2;
+    const n = l.length / 2;
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+      const dx = l[2 * b]! - l[2 * a]!, dy = l[2 * b + 1]! - l[2 * a + 1]!, len = Math.hypot(dx, dy) || 1;
+      const ox = (-dy / len) * half, oy = (dx / len) * half;
+      const y = r.level[i]! + 0.02;
+      const base = pos.length / 3;
+      pos.push(l[2 * i]! + ox, y, l[2 * i + 1]! + oy, l[2 * i]! - ox, y, l[2 * i + 1]! - oy);
+      if (i > 0) {
+        // Upward winding (y up, z south) whichever way the river runs.
+        const A = base - 2, B = base - 1, C = base, D = base + 1;
+        const ax = pos[A * 3]!, az = pos[A * 3 + 2]!, bx = pos[B * 3]!, bz = pos[B * 3 + 2]!, cx = pos[C * 3]!, cz = pos[C * 3 + 2]!;
+        if ((bz - az) * (cx - ax) - (bx - ax) * (cz - az) > 0) idx.push(A, B, C, B, D, C);
+        else idx.push(A, C, B, B, C, D);
+      }
+    }
+  }
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, WATER_MATERIAL);
+  m.name = `rivers:${t.header.id}`;
+  m.renderOrder = 1;
+  return m;
+}
+
 /** Flat water at each lake's level. */
 function lakeMeshes(t: PlaceTerrain): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
-  const col = color('shallowWater').clone().lerp(color('deepWater'), 0.45);
   t.file.lakes.forEach((poly, k) => {
     const ring = (r: ArrayLike<number>): THREE.Vector2[] => {
       const v: THREE.Vector2[] = [];
@@ -545,11 +580,9 @@ function lakeMeshes(t: PlaceTerrain): THREE.Mesh[] {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.computeVertexNormals();
-    const colors = new Float32Array(pos.length);
-    for (let i = 0; i < colors.length; i += 3) colors.set([col.r, col.g, col.b], i);
-    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const m = new THREE.Mesh(g, stylisedMaterial);
+    const m = new THREE.Mesh(g, WATER_MATERIAL);
     m.name = `lake:${t.header.id}:${k}`;
+    m.renderOrder = 1;
     out.push(m);
   });
   return out;

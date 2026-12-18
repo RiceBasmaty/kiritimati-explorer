@@ -1,0 +1,26 @@
+{
+  "name": "atoll",
+  "about": "Low coral atolls (Tarawa): coral sand, salt-tolerant scrub grass, crushed-coral tracks.",
+  "places": [
+    "tarawa"
+  ],
+  "kinds": [
+    "atoll"
+  ],
+  "lushGrass": "#89bd58",
+  "dryGrass": "#c4bf7c",
+  "tussock": "#aeb26a",
+  "dirt": "#cdb88d",
+  "gravel": "#d8d0c0",
+  "rock": "#b6aea2",
+  "scree": "#ccc4b8",
+  "sand": "#f3e7c6",
+  "wetSand": "#d3c4a2",
+  "mud": "#9a8a6a",
+  "snow": "#f3f5f7",
+  "road": "#626568",
+  "track": "#d4c49c",
+  "dryness": 0.3,
+  "tussockFrom": 100,
+  "tussockTo": 200
+}

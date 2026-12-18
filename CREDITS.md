@@ -34,8 +34,14 @@ hand-shaped in code and painted with the palette in `src/style/palette.ts`.
 
 ## Textures, fonts, audio
 
-No image textures. The sky, clouds, water and wake are procedural shaders; the
-colour-grading LUT and toon ramp are generated in code (`src/style/`). No audio yet. UI text uses the device's system fonts (no web fonts are downloaded).
+Models carry no image textures. The sky, clouds, water and wake are procedural shaders; the
+colour-grading LUT and toon ramp are generated in code (`src/style/`).
+
+Terrain detail textures (budget: 1 MB in total, see the GAME-PLAN decisions table):
+
+| Texture | Size | Source | Licence |
+| ------- | ---- | ------ | ------- |
+| Terrain detail noise (grain, grass streaks, pebbles, blotches), 256 × 256 RGBA, tileable | 0 bytes downloaded; 256 KB on the GPU | Generated at start-up by `detailTexture()` in `src/render/terrainMaterial.ts` | Project code (own) | No audio yet. UI text uses the device's system fonts (no web fonts are downloaded).
 
 ## Flags
 
