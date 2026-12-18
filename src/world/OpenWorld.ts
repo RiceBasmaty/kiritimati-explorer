@@ -18,7 +18,7 @@ import { WorldCoords } from './coords';
 import type { PlaceFile, PlaceHeader, WorldIndex } from './data/format';
 import { PlaceTerrain, Surface } from './terrain/PlaceTerrain';
 import type { WorkerIn, WorkerOut } from './terrain/terrain.worker';
-import type { ShelteredRegion, WorldView } from './WorldView';
+import type { ShelteredRegion, WaterHere, WhereIs, WorldView } from './WorldView';
 
 /** The smallest tile, in metres, aligned to the place origin. */
 export const TILE = 128;
@@ -155,6 +155,37 @@ export class OpenWorld implements WorldView {
   groundAt(x: number, z: number): number | undefined {
     const a = this.at(x, z);
     return a ? a.p.terrain.height(a.lx, a.ly) : undefined;
+  }
+
+  waterAt(x: number, z: number): WaterHere | undefined {
+    const a = this.at(x, z);
+    if (!a) return { level: 0, kind: 'sea' };
+    const w = a.p.terrain.sample(a.lx, a.ly).water;
+    return w ? { level: w.level, kind: w.kind } : undefined;
+  }
+
+  /** Within this distance of a place's coast, the HUD names the place (m). */
+  private static readonly NEAR_PLACE = 1500;
+
+  whereIs(x: number, z: number): WhereIs | null {
+    let best: WhereIs | null = null;
+    let bestD = OpenWorld.NEAR_PLACE;
+    for (const { header, d } of this.nearestPlaces(x, z)) {
+      if (d > bestD) continue;
+      const lx = x - header.x, ly = z - header.y;
+      let stop = header.stops[0];
+      let sd = Infinity;
+      for (const s of header.stops) {
+        const e = Math.hypot(s.x - lx, s.y - ly);
+        if (e < sd) (sd = e), (stop = s);
+      }
+      if (!stop) continue;
+      const loaded = this.loaded.get(header.id);
+      const ashore = loaded ? loaded.terrain.coast.inside(lx, ly) : d <= 0;
+      best = { place: header.name, stop: stop.name, stopDistance: sd, ashore };
+      bestD = d;
+    }
+    return best;
   }
 
   onRoad(x: number, z: number): boolean {

@@ -28,6 +28,12 @@ export const CAUSEWAY_HEIGHT = 0.9;
 export const BANK_SLOPE = 0.35;
 /** Steepest climb from a summit down to ground that was cut lower (about 33°). */
 const SUMMIT_SLOPE = 0.65;
+/**
+ * DESIGN: where a lake or road keeps the walkable summit cone down, the top still stands at its
+ * data height as a crag this steep (≈ 50°). VERIFY with Dmitry: Aoraki is 22 m from a lake
+ * polygon, so its lake side is a crag; moving the peak would need an override.
+ */
+const CRAG_SLOPE = 1.2;
 /** Largest spur and gully relief on a mountain flank (m). */
 const SPUR_MAX = 20;
 /** Slope of the ground where a range meets a beach (about 29°). */
@@ -153,6 +159,8 @@ const NO_MOUNTAIN: MountainSample = { h: 0, foot: 0, summit: 1 };
 interface Shaping {
   water?: Water;
   toWater: number;
+  /** Surface level of the nearest lake or river (with toWater). */
+  waterLevel?: number;
   lake?: number;
 }
 
@@ -249,6 +257,16 @@ export class PlaceTerrain {
     for (const k of this.file.peaks) {
       const r = Math.hypot(x - k.x, y - k.y);
       if (r < k.radius) top = Math.max(top, Math.min(k.gameM * (1 - r / k.radius) ** 1.5, k.gameM - r * SUMMIT_SLOPE));
+    }
+    return top;
+  }
+
+  /** The steep crag core of the nearest peak tops (see CRAG_SLOPE). */
+  summitCore(x: number, y: number): number {
+    let top = 0;
+    for (const k of this.file.peaks) {
+      const r = Math.hypot(x - k.x, y - k.y);
+      if (r * CRAG_SLOPE < k.gameM) top = Math.max(top, k.gameM - r * CRAG_SLOPE);
     }
     return top;
   }
@@ -446,14 +464,15 @@ export class PlaceTerrain {
       const reach = Math.max(0, h - level) / SHORE_SLOPE + 20;
       if (x < b[0] - reach || x > b[2] + reach || y < b[1] - reach || y > b[3] + reach) continue;
       const dl = this.lakes[i]!.dist(x, y, reach);
-      out.toWater = Math.min(out.toWater, dl);
+      if (dl < out.toWater) [out.toWater, out.waterLevel] = [dl, level];
       if (dl < reach) h = smin(h, level + 0.08 + dl * SHORE_SLOPE, 2);
     }
     const hit = this.rivers.nearest(x, y, VALLEY);
     if (hit) {
       const r = this.riverData[hit.line]!;
       const level = this.riverLevel(hit), half = r.width / 2;
-      out.toWater = Math.min(out.toWater, Math.max(0, hit.d - half));
+      const d = Math.max(0, hit.d - half);
+      if (d < out.toWater) [out.toWater, out.waterLevel] = [d, level];
       if (hit.d < half) {
         // DESIGN: 0.35–0.8 m deep: fordable, with the odd deeper pool.
         const depth = 0.4 + 0.4 * Math.max(0, noise2(hit.along / 70, hit.line * 3.1, this.seed + 31));
@@ -565,6 +584,7 @@ export class PlaceTerrain {
     // Main roads: graded profile on the carriageway; the land beside it is cut or filled
     // at BANK_SLOPE at most, blended with a smooth minimum so there is no crease.
     let roadD = 200;
+    let roadH = 0;
     if (this.roads.length) {
       const road = this.roadPull(x, y);
       if (road) {
@@ -572,15 +592,24 @@ export class PlaceTerrain {
         const e = Math.max(0, road.d - ROAD_HALF_WIDTH) * BANK_SLOPE + 0.3;
         if (lake === undefined && inside && o.water?.kind !== 'river' && road.w < 1) {
           const k = Math.min(1.5, e);
-          h = smax(smin(h, road.h + e, k), road.h - e, k);
+          // The fill never stands higher above a lake or river than its shore slope allows.
+          const fill = o.waterLevel === undefined ? road.h - e : Math.min(road.h - e, o.waterLevel + 0.1 + o.toWater * SUMMIT_SLOPE);
+          h = smax(smin(h, road.h + e, k), fill, k);
         }
         roadD = road.d;
+        roadH = road.h;
       }
     }
     // Summits keep their exact data height (MAP-SPEC), except under a road or water.
     // Summits keep their data height (MAP-SPEC) and stay climbable, except under a road or water.
     if (inside && lake === undefined && !o.water && roadD > ROAD_HALF_WIDTH + 2 && m.summit < 1) {
-      const keep = this.summitFloor(x, y);
+      const floor = this.summitFloor(x, y);
+      let keep = floor;
+      // Never a step up from a lake shore, a river bank or a road's edge: the summit cone
+      // rises from them at the walkable summit slope at most, except the peak's crag core.
+      if (o.waterLevel !== undefined) keep = Math.min(keep, o.waterLevel + 0.1 + o.toWater * SUMMIT_SLOPE);
+      if (roadD < 200) keep = Math.min(keep, roadH + 0.3 + Math.max(0, roadD - ROAD_HALF_WIDTH) * SUMMIT_SLOPE);
+      if (keep < floor) keep = Math.max(keep, Math.min(floor, this.summitCore(x, y)));
       if (keep > h) h = smax(h, keep, 1.5);
     }
 

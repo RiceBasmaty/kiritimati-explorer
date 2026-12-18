@@ -54,6 +54,17 @@ export const CAR_CAMERA: CameraProfile = {
   lookAhead: 0.25,
 };
 
+/** On foot: close behind the shoulders, a little above head height. */
+export const FOOT_CAMERA: CameraProfile = {
+  distance: 5.5,
+  min: 2.5,
+  max: 20,
+  focusHeight: 1.6,
+  heightRatio: 0.28,
+  speedZoom: 0.1,
+  lookAhead: 0.2,
+};
+
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
   override: CameraPose | null = null;

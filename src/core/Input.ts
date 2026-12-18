@@ -11,7 +11,7 @@ export const Axes = ['steer', 'sail', 'moveX', 'moveY'] as const;
 export type Axis = (typeof Axes)[number];
 
 /** Discrete actions with press edges. */
-export const Buttons = ['interact', 'passport', 'map', 'menu', 'debug', 'zoomIn', 'zoomOut', 'handbrake'] as const;
+export const Buttons = ['interact', 'passport', 'map', 'menu', 'debug', 'zoomIn', 'zoomOut', 'handbrake', 'recover', 'run'] as const;
 export type Button = (typeof Buttons)[number];
 
 export interface InputSource {
@@ -76,6 +76,9 @@ export const DEFAULT_KEY_BINDINGS = {
     zoomIn: ['Equal', 'NumpadAdd'],
     zoomOut: ['Minus', 'NumpadSubtract'],
     handbrake: ['Space'],
+    /** Put a stuck, flipped or drowned vehicle back on dry ground. */
+    recover: ['KeyR'],
+    run: ['ShiftLeft', 'ShiftRight'],
   },
 } satisfies {
   axes: Record<Axis, { negative: string[]; positive: string[] }>;

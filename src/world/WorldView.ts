@@ -13,9 +13,28 @@ export interface ShelteredRegion {
   radius: number;
 }
 
+export interface WaterHere {
+  /** Water surface height (m); the sea is at 0 (the waves move about it). */
+  level: number;
+  kind: 'sea' | 'lake' | 'river';
+}
+
+export interface WhereIs {
+  place: string;
+  stop: string;
+  /** Metres to the stop. */
+  stopDistance: number;
+  /** On the place's land (or its lakes), rather than off its coast. */
+  ashore: boolean;
+}
+
 export interface WorldView {
   /** Ground height in metres at a world point, or undefined where nothing is loaded (open sea). */
   groundAt(x: number, z: number): number | undefined;
+  /** Open water over a world point (sea, lake or river surface above the ground), or undefined on dry land. */
+  waterAt(x: number, z: number): WaterHere | undefined;
+  /** The place a point is in or off, and its nearest stop (for the HUD), or null far out at sea. */
+  whereIs(x: number, z: number): WhereIs | null;
   /** Is the point on a main road (smoother, faster)? */
   onRoad(x: number, z: number): boolean;
   /** Heading of the nearest road at the point (radians, 0 = north), or null when off-road. */
@@ -41,6 +60,12 @@ export class EmptyWorld implements WorldView {
   readonly sheltered: readonly ShelteredRegion[] = [];
   groundAt(): number | undefined {
     return undefined;
+  }
+  waterAt(): WaterHere | undefined {
+    return { level: 0, kind: 'sea' };
+  }
+  whereIs(): WhereIs | null {
+    return null;
   }
   onRoad(): boolean {
     return false;

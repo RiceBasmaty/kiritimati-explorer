@@ -9,7 +9,8 @@
  *  3. Yaw follows the bicycle model: forward speed / wheelbase × tan(steer).
  *  4. Tyres kill sideways velocity (grip); the handbrake lets the rear slide.
  *  5. Slopes pull the car downhill; off the road the top speed drops.
- *  6. Obstacles (building footprints) push the car out; water stops it.
+ *  6. Obstacles (building footprints) push the car out.
+ *  7. Water: fordable below FORD, slow to WADE (too fast floods the engine), deeper stalls.
  */
 import { CAR } from '../config';
 import { clamp, wrapAngle } from '../core/math';
@@ -25,6 +26,8 @@ export interface CarState {
   yawRate: number;
   /** Current front-wheel angle (radians, + = right). */
   steer: number;
+  /** The engine drowned in deep water: no drive until recovered. */
+  stalled?: boolean;
 }
 
 export interface CarInput {
@@ -41,6 +44,8 @@ export interface CarWorld {
   height(x: number, z: number): number | undefined;
   /** 1 on a road, lower off it (scales top speed). */
   surface?(x: number, z: number): number;
+  /** Water depth over the ground (m), 0 on dry land. Without it, ground below SHORE is water. */
+  depth?(x: number, z: number): number;
   /** Obstacles near a point (building footprints, landmarks). */
   obstacles?(x: number, z: number, r: number): readonly Collider[];
 }
@@ -62,7 +67,15 @@ export function carForwardSpeed(s: CarState): number {
 
 export function isLand(world: CarWorld, x: number, z: number, p: CarParams = CAR): boolean {
   const h = world.height(x, z);
-  return h !== undefined && h > p.SHORE;
+  if (h === undefined) return false;
+  return world.depth ? world.depth(x, z) <= 0 : h > p.SHORE;
+}
+
+/** Water depth at a point (m): from the world, or ground below SHORE counts as deep. */
+export function waterDepth(world: CarWorld, x: number, z: number, p: CarParams = CAR): number {
+  const h = world.height(x, z);
+  if (h === undefined) return Infinity;
+  return world.depth ? world.depth(x, z) : h > p.SHORE ? 0 : Infinity;
 }
 
 /** Advance the car by `dt` seconds. Mutates `s`. */
@@ -73,7 +86,10 @@ export function stepCar(s: CarState, input: CarInput, world: CarWorld, dt: numbe
   const rz = fx;
   let fwd = s.vx * fx + s.vz * fz;
   let lat = s.vx * rx + s.vz * rz;
-  const throttle = clamp(input.throttle, -1, 1);
+  // --- Water: fordable, then slow and risky, then the engine drowns.
+  const depth = waterDepth(world, s.x, s.z, p);
+  if (depth > p.WADE || (depth > p.FORD && Math.abs(fwd) > p.WADE_SPEED + 0.5)) s.stalled = true;
+  const throttle = s.stalled ? 0 : clamp(input.throttle, -1, 1);
 
   // --- Steering: less lock at speed so the car stays drivable on a keyboard.
   const lock = p.MAX_STEER + (p.MIN_STEER - p.MAX_STEER) * clamp(Math.abs(fwd) / p.MAX_SPEED, 0, 1);
@@ -82,7 +98,8 @@ export function stepCar(s: CarState, input: CarInput, world: CarWorld, dt: numbe
 
   // --- Engine and brakes
   const surface = world.surface ? clamp(world.surface(s.x, s.z), 0.2, 1) : 1;
-  const top = p.MAX_SPEED * surface;
+  let top = p.MAX_SPEED * surface;
+  if (depth > 0) top = depth > p.FORD ? Math.min(top, p.WADE_SPEED) : top * (1 - 0.6 * (depth / p.FORD));
   if (throttle > 0) {
     if (fwd < -0.3) fwd = Math.min(0, fwd + p.BRAKE * throttle * dt);
     else fwd += p.ACCEL * throttle * Math.max(0, 1 - (fwd / top) ** 2) * dt;
@@ -94,6 +111,8 @@ export function stepCar(s: CarState, input: CarInput, world: CarWorld, dt: numbe
   // Coasting: rolling resistance and air drag; above the surface's top speed, slow down to it.
   const coast = throttle === 0 ? p.ROLL + p.DRAG * fwd * fwd : p.ROLL * 0.2;
   fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), coast * dt);
+  // Water drags at the wheels and body.
+  if (depth > 0) fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), 6 * Math.min(depth, 1.5) ** 2 * Math.abs(fwd) * dt);
   if (fwd > top) fwd += (top - fwd) * (1 - Math.exp(-1.5 * dt));
 
   // --- Slope: gravity along the heading.
@@ -114,7 +133,7 @@ export function stepCar(s: CarState, input: CarInput, world: CarWorld, dt: numbe
   s.vx = nfx * fwd - nfz * lat;
   s.vz = nfz * fwd + nfx * lat;
 
-  // --- Move, but never into the water.
+  // --- Move, but never off the loaded world or into water too deep to stand in.
   const ox = s.x;
   const oz = s.z;
   s.x += s.vx * dt;
@@ -122,7 +141,7 @@ export function stepCar(s: CarState, input: CarInput, world: CarWorld, dt: numbe
   let impactSpeed = 0;
   // Probe the end of the car that leads (the bumper), so it stops at the water's edge.
   const lead = (fwd < 0 ? -1 : 1) * p.RADIUS;
-  if (!isLand(world, s.x + nfx * lead, s.z + nfz * lead, p) || !isLand(world, s.x, s.z, p)) {
+  if (waterDepth(world, s.x + nfx * lead, s.z + nfz * lead, p) > p.DEEP || waterDepth(world, s.x, s.z, p) > p.DEEP) {
     impactSpeed = Math.hypot(s.vx, s.vz);
     s.x = ox;
     s.z = oz;

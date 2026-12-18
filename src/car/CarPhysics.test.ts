@@ -83,4 +83,34 @@ describe('car physics', () => {
     const climb = run(hill, 30, { steer: 0, throttle: 1 });
     expect(carForwardSpeed(climb)).toBeLessThan(carForwardSpeed(run(flat, 30, { steer: 0, throttle: 1 })) * 0.9);
   });
+
+  describe('water', () => {
+    // A lake shore along z: dry north of z = 0, deepening 1 cm per metre southward (+z).
+    const lake = (depthAt: (z: number) => number): CarWorld => ({ height: () => 2, depth: (_x, z) => Math.max(0, depthAt(z)) });
+
+    it('fords shallow water slowly without stalling', () => {
+      const s = run(lake(() => 0.3), 20, { steer: 0, throttle: 1 }, createCarState({ heading: Math.PI }));
+      expect(s.stalled).toBeFalsy();
+      expect(carForwardSpeed(s)).toBeGreaterThan(2);
+      expect(carForwardSpeed(s)).toBeLessThan(CAR.MAX_SPEED * 0.5);
+    });
+
+    it('wades 0.5–0.9 m at walking pace; rushing in floods the engine', () => {
+      const slow = run(lake(() => 0.7), 15, { steer: 0, throttle: 1 }, createCarState({ heading: Math.PI }));
+      expect(slow.stalled).toBeFalsy();
+      expect(carForwardSpeed(slow)).toBeLessThanOrEqual(CAR.WADE_SPEED + 0.01);
+      const fast = createCarState({ heading: Math.PI, vz: 12 });
+      stepCar(fast, { steer: 0, throttle: 1 }, lake(() => 0.7), DT);
+      expect(fast.stalled).toBe(true);
+    });
+
+    it('stalls in deeper water and stays stalled; never drives deeper than DEEP', () => {
+      const s = run(lake((z) => z * 0.01), 120, { steer: 0, throttle: 1 }, createCarState({ heading: Math.PI }));
+      expect(s.stalled).toBe(true);
+      expect(s.z * 0.01).toBeLessThanOrEqual(CAR.DEEP + 0.05);
+      const z = s.z;
+      run(lake((q) => q * 0.01), 5, { steer: 0, throttle: 1 }, s);
+      expect(s.z).toBeLessThanOrEqual(z + 0.5);
+    });
+  });
 });

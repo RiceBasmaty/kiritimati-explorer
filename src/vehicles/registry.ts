@@ -108,3 +108,13 @@ export function harbourVehicle(mode: TravelMode, placeId?: string): VehicleSpec 
       return null;
   }
 }
+
+/**
+ * Every vehicle parked at a place's harbour: the 4x4 and the ute side by side at `car`
+ * places, the moped at `moped` places, nothing on foot (Antarctica included).
+ */
+export function harbourFleet(mode: TravelMode, placeId?: string): VehicleSpec[] {
+  const first = harbourVehicle(mode, placeId);
+  if (!first) return [];
+  return mode === 'car' && first.id === 'jeep' ? [VEHICLES.jeep, VEHICLES.ute] : [first];
+}

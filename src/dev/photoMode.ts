@@ -6,6 +6,7 @@
  * Presets are in world metres (x east, z south). Presets at places come back
  * with the world loader (docs/world/world.json).
  */
+import { VEHICLES, type VehicleId } from '../vehicles/registry';
 import type { Game } from '../core/Game';
 import type { CameraPose } from '../camera/ChaseCamera';
 import * as THREE from 'three';
@@ -29,6 +30,8 @@ export interface ShotPreset {
   hud: boolean;
   /** Disable distance fog (for map-like overhead views). */
   noFog?: boolean;
+  /** A vehicle parked exactly here (world metres) and driven, e.g. the 4x4 in a lake's shallows. */
+  vehicle?: { id: VehicleId; x: number; z: number; headingDeg: number };
 }
 
 export const SHOT_PRESETS: readonly ShotPreset[] = [
@@ -68,8 +71,9 @@ export function fixedCamera(position: Point, target: Point, fov = 50): ShotPrese
  * - `place:<id>:top[:x0,y0,x1,y1]` straight down over the place (or a place-local box), no fog;
  * - `place:<id>:eye[:<stop name>]` standing at a stop (default the first), eyes 1.7 m above the
  *   ground, looking towards the place's centre or, from the centre, along the land;
- * - `place:<id>:view:x,y,h,tx,ty,th` a free pose in place-local metres (x east, y south), the eye
- *   h metres above the ground at (x, y), looking at th metres above the ground at (tx, ty).
+ * - `place:<id>:view:x,y,h,tx,ty,th[:<vehicle>@vx,vy,deg]` a free pose in place-local metres (x east,
+ *   y south), the eye h metres above the ground at (x, y), looking at th metres above the ground at
+ *   (tx, ty); optionally with a vehicle (registry id) parked at (vx, vy), heading deg.
  */
 function placePreset(game: Game, name: string): ShotPreset | null {
   const m = /^place:([a-z]+):(top|eye|view)(?::(.+))?$/.exec(name);
@@ -99,7 +103,10 @@ function placePreset(game: Game, name: string): ShotPreset | null {
   }
   const gy = (x: number, z: number): number => Math.max(0, w.groundAt(x, z) ?? 0);
   if (kind === 'view') {
-    const [x, y, h, tx, ty, th] = (arg ?? '').split(',').map(Number) as [number, number, number, number, number, number];
+    const [pose = '', veh] = (arg ?? '').split(':');
+    const [x, y, h, tx, ty, th] = pose.split(',').map(Number) as [number, number, number, number, number, number];
+    const vm = veh ? /^([a-z]+)@(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)$/.exec(veh) : null;
+    if (veh && (!vm || !(vm[1]! in VEHICLES))) throw new Error(`Bad vehicle "${veh}" (want <id>@x,y,deg)`);
     const px = p.x + x, pz = p.y + y, qx = p.x + tx, qz = p.y + ty;
     return {
       name,
@@ -108,6 +115,7 @@ function placePreset(game: Game, name: string): ShotPreset | null {
       simulate: 1,
       camera: { kind: 'fixed', position: { x: px, y: gy(px, pz) + h, z: pz }, target: { x: qx, y: gy(qx, qz) + th, z: qz }, fov: 60 },
       hud: false,
+      ...(vm ? { vehicle: { id: vm[1] as VehicleId, x: p.x + Number(vm[2]), z: p.y + Number(vm[3]), headingDeg: Number(vm[4]) } } : {}),
     };
   }
   const stop = (arg ? p.stops.find((s) => s.name === decodeURIComponent(arg)) : p.stops[0]) ?? p.stops[0]!;
@@ -162,6 +170,11 @@ export async function runPhotoMode(game: Game, name: string): Promise<void> {
   // Plants and rocks around the focus too (the game loop keeps the world updating).
   if (game.world instanceof OpenWorld && !preset.noFog) await game.world.vegetation.settled();
 
+  if (preset.vehicle) {
+    const v = preset.vehicle;
+    game.parkVehicle(v.id, v.x, v.z, v.headingDeg * DEG, { exact: true });
+    await game.driving?.ready;
+  }
   if (preset.camera.kind === 'fixed') game.chase.override = preset.camera;
   else game.chase.setOrbit(preset.camera.yaw, preset.camera.pitch, preset.camera.distance);
 

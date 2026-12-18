@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { BOAT_VISUAL_SCALE, MAST_HEIGHT, STATIONS } from '../boat/BoatModel';
+import boatManifest from '../packages/boat-for-game/boat/manifest.json';
 import { BOAT } from '../config';
 import { heightToStoreys, inRange, SCALE, storeysToHeight } from './scale';
 
 describe('canonical scale (1 game unit = 1 m)', () => {
-  it('the player boat is a 8–10 m cruising yacht', () => {
-    const loa = (STATIONS[STATIONS.length - 1]![0] - STATIONS[0]![0]) * BOAT_VISUAL_SCALE;
-    expect(inRange(loa, SCALE.boatLength), `LOA ${loa.toFixed(2)} m`).toBe(true);
-    // Mast about 1.1–1.3 × LOA, as on small sloops; the collision circle spans the hull.
-    expect(MAST_HEIGHT * BOAT_VISUAL_SCALE / loa).toBeGreaterThan(1);
-    expect(MAST_HEIGHT * BOAT_VISUAL_SCALE / loa).toBeLessThan(1.4);
-    expect(BOAT.RADIUS * 2).toBeLessThan(loa);
+  it('the player boat (package v2) is a 8–10 m cruising yacht', () => {
+    const size = boatManifest.models[0]!.size;
+    expect(inRange(size.hullLength, SCALE.boatLength), `hull ${size.hullLength} m`).toBe(true);
+    // Mast about 1–1.4 × hull length, as on small sloops; the collision circle spans the hull.
+    expect(size.mastHeight / size.hullLength).toBeGreaterThan(1);
+    expect(size.mastHeight / size.hullLength).toBeLessThan(1.4);
+    expect(BOAT.RADIUS * 2).toBeLessThan(size.hullLength);
   });
 
   it('storeys round-trip', () => {

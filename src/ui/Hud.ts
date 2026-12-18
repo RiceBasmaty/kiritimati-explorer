@@ -15,10 +15,20 @@ export interface HudData {
   pointOfSail: PointOfSail;
   efficiency: number;
   next: { name: string; bearing: number; distanceNm: number } | null;
+  /** The place the player is in or off, and its nearest stop. */
+  where?: { place: string; stop: string; stopDistance: number; ashore: boolean } | null;
   /** Time-lapse multiplier (1 near land); shown beside the heading when active. */
   timeLapse?: number;
   /** Set while driving the 4x4: the readouts show road speed instead of sailing. */
-  drive?: { kmh: number; onRoad: boolean; reverse: boolean };
+  drive?: {
+    kmh: number;
+    onRoad: boolean;
+    reverse: boolean;
+    /** Replaces the road/off-road readout (on foot: walking, wading; driving: in water, stalled). */
+    status?: string;
+    /** The key hint under the speed. */
+    hint?: string;
+  };
 }
 
 const TICKS = Array.from({ length: 36 }, (_, i) => {
@@ -120,10 +130,10 @@ export class Hud {
     if (d.drive) {
       setText(this.speed, String(Math.round(d.drive.kmh)));
       setText(this.unit, 'km/h');
-      setText(this.pos, d.drive.reverse ? 'reverse' : d.drive.onRoad ? 'on the road' : 'off-road');
-      this.pos.dataset['quality'] = d.drive.onRoad ? 'good' : 'ok';
+      setText(this.pos, d.drive.status ?? (d.drive.reverse ? 'reverse' : d.drive.onRoad ? 'on the road' : 'off-road'));
+      this.pos.dataset['quality'] = d.drive.status === 'stalled' ? 'poor' : d.drive.onRoad ? 'good' : 'ok';
       setText(this.headingLabel, `HDG ${String(Math.round((hDeg + 360) % 360)).padStart(3, '0')}°`);
-      setText(this.sailLabel, 'E · back to the boat');
+      setText(this.sailLabel, d.drive.hint ?? 'E · back to the boat');
       this.updateNext(d);
       return;
     }
@@ -139,9 +149,17 @@ export class Hud {
   }
 
   private updateNext(d: HudData): void {
+    const w = d.where;
     const nextText = d.next
       ? `Next · <strong>${escapeHtml(d.next.name)}</strong> · ${String(Math.round(d.next.bearing)).padStart(3, '0')}° · ${Math.round(d.next.distanceNm).toLocaleString()} nm`
-      : 'Open ocean';
+      : w
+        ? `${w.ashore ? '' : 'Off '}<strong>${escapeHtml(w.place)}</strong> · ${w.stopDistance < 120 ? `at ${escapeHtml(w.stop)}` : `${escapeHtml(w.stop)} ${formatDistance(w.stopDistance)}`}`
+        : 'Open ocean';
     if (this.nextLabel.innerHTML !== nextText) this.nextLabel.innerHTML = nextText;
   }
+}
+
+/** Game metres as a short distance: 80 m, 450 m, 1.2 km. */
+function formatDistance(m: number): string {
+  return m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
 }

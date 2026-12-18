@@ -37,8 +37,7 @@ export async function showcasePreset(game: Game, name: string): Promise<ShotPres
     boat.object.position.set(s.x, 0, s.z);
     boat.object.rotation.y = packageRotation(s.heading);
     game.scene.add(boat.object, boat.wake);
-    game.boat.model.root.visible = false;
-    game.boat.wake.mesh.visible = false;
+    game.boat.visible = false;
     const sea = (x: number, z: number): number => game.ocean.heightAt(x, z);
     game.onFrame.push((dt, cam) => {
       boat.animate(dt, { speed: 0, steer: 0, sails: 1, wind: { angle: 1.2, strength: 1 }, height: sea, ride: true });

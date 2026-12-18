@@ -105,8 +105,15 @@ export const CAR = {
   /** Collision circle (m) and the bounce kept off walls. */
   RADIUS: 1.5,
   RESTITUTION: 0.2,
-  /** Ground counts as land above this height (m); below is water. */
+  /** Ground counts as land above this height (m); below is water (when no water depth is known). */
   SHORE: 0.25,
+  /** Water depth (m): fordable with a splash below FORD; slow and risky to WADE; deeper stalls. */
+  FORD: 0.5,
+  WADE: 0.9,
+  /** In the risky band, faster than this floods the engine (m/s). */
+  WADE_SPEED: 3,
+  /** Never deeper than this (m): the water pushes the vehicle back. */
+  DEEP: 1.4,
   GRAVITY: 9.8,
   /** Display: m/s → km/h. */
   KMH_PER_UNIT: 3.6,
