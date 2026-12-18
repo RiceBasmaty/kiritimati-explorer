@@ -33,3 +33,14 @@ The engine places, scales, rotates and sways these.
 | beach-scrub | atoll | 3 blobs | beach edge | no |
 | boulder | alpine, pine-cliff | jittered icosahedron | scree, mountain flanks, a few on grass | 0.9 m |
 | rubble / coral-rubble | all | 3 small stones | scree, gravel banks, beaches | no |
+
+## The walker (player on foot)
+
+`placeholder:walker` (src/player/Walker.ts): a 1.75 m figure with a capsule body, a sun hat
+and swinging arms and legs. The engine moves it (walking, running, wading); a delivered model
+would only animate.
+
+- GLB, 1 unit = 1 m, feet at y = 0, facing +Z like the vehicles and the boat.
+- An `animate(dt, { speed, turn, wading })` like the vehicle packages: walk and run cycles
+  matched to 5 and 7.5 m/s, idle, and a wading pose.
+- Optional: a seated pose for the vehicles (the moped already has its own rider).
