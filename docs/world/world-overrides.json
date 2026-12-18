@@ -10,6 +10,15 @@
    "lat": -44.0288,
    "lon": 170.5823,
    "reason": "Centre was inside the lake. Moved 36 m to the south-east shore, 30 m from the water, where the lake narrows at its outlet (the township). In v2 the lake polygon continues south as one thin canal and hydro-lake chain, so this is the southern shore of Lake Tekapo itself."
+  },
+  {
+   "place": "nz",
+   "name": "Queenstown",
+   "x": -1536,
+   "y": 2174,
+   "lat": -44.9434,
+   "lon": 168.6105,
+   "reason": "Stop stood on a 68° slope 8 m from Lake Wakatipu. Moved 57 m to the flattest ground next to the lake (steepest slope within 25 m: 12°), 56 m from the water. Was -45.03, 168.7."
   }
  ],
  "peaks": [
