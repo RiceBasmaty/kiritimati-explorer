@@ -1,14 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { loadWorld } from '../data/loadWorld';
 import { describe, expect, it } from 'vitest';
-import type { RawWorld } from '../data/format';
 import { splitWorld } from '../data/split';
 import { inPolygon } from '../geom';
 import { EdgeIndex } from './EdgeIndex';
 import { MAX_ROAD_GRADE, PlaceTerrain, Surface } from './PlaceTerrain';
 import { slopeGrid, slopeStats } from './slopeStats';
 
-const world = JSON.parse(readFileSync(new URL('../../../docs/world/world.json', import.meta.url), 'utf8')) as RawWorld;
-const { index, files } = splitWorld(world, 'test');
+const { world, overrides } = loadWorld();
+const { index, files } = splitWorld(world, 'test', overrides);
 const terrain = (id: string): PlaceTerrain => new PlaceTerrain({ ...index.places.find((p) => p.id === id)!, file: '' }, files.get(id)!);
 const nz = terrain('nz'), norfolk = terrain('norfolk'), tarawa = terrain('tarawa');
 const stop = (t: PlaceTerrain, name: string) => t.header.stops.find((s) => s.name === name)!;
@@ -39,12 +38,12 @@ describe('EdgeIndex', () => {
 });
 
 describe('placeholder terrain (MAP-SPEC v2)', () => {
-  it('puts every stop centre of the three test places on dry land, except Lake Tekapo', () => {
+  it('puts every stop centre of the three test places on dry land', () => {
     for (const t of [nz, norfolk, tarawa])
       for (const s of t.header.stops) {
         const smp = t.sample(s.x, s.y);
-        if (s.name === 'Lake Tekapo') expect(smp.lake).toBeDefined(); // centre is in the lake: reported to the map chat
-        else expect(smp.h, `${t.header.id}/${s.name}`).toBeGreaterThan(0);
+        expect(smp.lake, `${t.header.id}/${s.name}`).toBeUndefined();
+        expect(smp.h, `${t.header.id}/${s.name}`).toBeGreaterThan(0);
       }
   });
 

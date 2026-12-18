@@ -151,4 +151,7 @@ export interface PlaceFile {
   peaks: RawPeak[];
   ringAreaKm2?: number;
   realAreaKm2: number;
+  /** Real cliff coasts and the beaches inside them (world-overrides.json). */
+  cliffs: Array<{ name: string; ring: FlatRing; height: number; strength: number }>;
+  beaches: Array<{ name: string; x: number; y: number; r: number }>;
 }

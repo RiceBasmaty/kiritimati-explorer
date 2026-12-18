@@ -1,11 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { loadWorld } from './data/loadWorld';
 import { describe, expect, it } from 'vitest';
 import { COAST_BAND_M, STAND_INS, WorldCoords, formatLatLon, oceanXY } from './coords';
-import type { RawWorld } from './data/format';
 import { splitWorld } from './data/split';
 
-const world = JSON.parse(readFileSync(new URL('../../docs/world/world.json', import.meta.url), 'utf8')) as RawWorld;
-const { index } = splitWorld(world, 'test');
+const { world, overrides } = loadWorld();
+const { index } = splitWorld(world, 'test', overrides);
 const coords = new WorldCoords(index.places);
 const stops = index.places.flatMap((p) => p.stops.map((s) => ({ place: p, s })));
 

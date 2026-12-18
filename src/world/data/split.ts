@@ -6,6 +6,7 @@
  * Imports carry `.ts` extensions because vite.config.ts loads this file natively.
  */
 import { lineDist, simplifyRing } from '../geom.ts';
+import { coastFeatures, EMPTY_OVERRIDES, type WorldOverrides } from './overrides.ts';
 import type { FlatRing, PlaceFile, PlaceHeader, RawPlace, RawWorld, Road, WorldIndex } from './format.ts';
 
 /**
@@ -39,7 +40,7 @@ export interface SplitResult {
   files: Map<string, PlaceFile>;
 }
 
-export function splitWorld(w: RawWorld, source: string): SplitResult {
+export function splitWorld(w: RawWorld, source: string, overrides: WorldOverrides = EMPTY_OVERRIDES): SplitResult {
   const files = new Map<string, PlaceFile>();
   const places = w.places.map((p) => {
     const file: PlaceFile = {
@@ -49,6 +50,7 @@ export function splitWorld(w: RawWorld, source: string): SplitResult {
       roads: classifyRoads(w, p),
       peaks: p.peaks,
       realAreaKm2: p.realAreaKm2,
+      ...coastFeatures(overrides, p.id),
       ...(p.lagoon ? { lagoon: p.lagoon } : {}),
       ...(p.ringAreaKm2 !== undefined ? { ringAreaKm2: p.ringAreaKm2 } : {}),
     };

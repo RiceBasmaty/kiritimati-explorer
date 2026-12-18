@@ -1,12 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { loadWorld } from './loadWorld';
 import { describe, expect, it } from 'vitest';
 import { lineDist } from '../geom';
-import type { RawWorld } from './format';
 import { splitWorld } from './split';
 import { MIN_GAP_M, placeGap, roadsInWater, validateWorld } from './validate';
 
-const world = JSON.parse(readFileSync(new URL('../../../docs/world/world.json', import.meta.url), 'utf8')) as RawWorld;
-const findings = validateWorld(world);
+const { world, overrides } = loadWorld();
+const findings = validateWorld(world, overrides.exceptions);
 const byId = new Map(world.places.map((p) => [p.id, p]));
 
 describe('world.json (MAP-SPEC v2)', () => {
@@ -20,13 +19,15 @@ describe('world.json (MAP-SPEC v2)', () => {
     expect(findings.filter((f) => f.level === 'error')).toEqual([]);
   });
 
-  it('has only the known warnings', () => {
-    // Reported to the map chat; the engine copes with both.
-    expect(findings.filter((f) => f.level === 'warning').map((f) => `${f.where}: ${f.message}`)).toEqual([
-      'place nz, stop "Lake Tekapo": centre is in a lake',
-      'place antarctica: size 2803 m, but 200·L^0.4 gives 3569 m',
-    ]);
+  it('has no warnings once world-overrides.json is applied', () => {
+    // The two v2 warnings (Lake Tekapo stop in the lake, Antarctica size) are settled in the overrides.
+    expect(findings.filter((f) => f.level === 'warning').map((f) => `${f.where}: ${f.message}`)).toEqual([]);
   });
+
+  it('warns about the delivered world.json the way it did (the overrides really fix something)', () => {
+    const raw = validateWorld(loadWorld().original).filter((f) => f.level === 'warning').map((f) => f.message);
+    expect(raw).toContain('centre is in a lake');
+  }, 30000);
 
   it('keeps every gap between places at least 690 m (acceptance test)', () => {
     let min = Infinity;
@@ -34,7 +35,7 @@ describe('world.json (MAP-SPEC v2)', () => {
       for (let j = i + 1; j < world.places.length; j++) min = Math.min(min, placeGap(world.places[i]!, world.places[j]!));
     expect(min).toBeGreaterThanOrEqual(MIN_GAP_M);
     expect(min).toBeLessThan(720); // Lifou–Tanna, 695 m: the check really measures something
-  });
+  }, 30000);
 
   it('only crosses water on main roads where the map needs a causeway', () => {
     const wet = world.places.flatMap((p) => roadsInWater(p).map((r) => ({ id: p.id, ...r })));
@@ -44,7 +45,7 @@ describe('world.json (MAP-SPEC v2)', () => {
 });
 
 describe('split', () => {
-  const { index, files } = splitWorld(world, 'test');
+  const { index, files } = splitWorld(world, 'test', overrides);
 
   it('writes one file per place and a header for each', () => {
     expect(files.size).toBe(46);

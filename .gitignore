@@ -12,3 +12,5 @@ tools/blender/.venv/
 tools/blender/out/
 *.blend1
 src/.scratch/
+tools/world/out/
+dev/refs/

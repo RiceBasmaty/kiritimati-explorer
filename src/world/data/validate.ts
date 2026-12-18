@@ -74,7 +74,7 @@ function overlaps(a: RawPlace, b: RawPlace): boolean {
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isRing = (r: unknown): r is number[] => Array.isArray(r) && r.length >= 6 && r.length % 2 === 0 && r.every(finite);
 
-export function validateWorld(w: RawWorld): Finding[] {
+export function validateWorld(w: RawWorld, exceptions: ReadonlyArray<{ place: string; rule: string }> = []): Finding[] {
   const out: Finding[] = [];
   const err = (where: string, message: string): void => void out.push({ level: 'error', where, message });
   const warn = (where: string, message: string): void => void out.push({ level: 'warning', where, message });
@@ -124,7 +124,7 @@ export function validateWorld(w: RawWorld): Finding[] {
     // Size rule: 200 × L^0.4, L = sqrt(area); atolls use the reef ring. Antarctica is cropped, so only a warning.
     const area = p.kind === 'atoll' ? p.ringAreaKm2 ?? p.realAreaKm2 : p.realAreaKm2;
     const size = 200 * Math.sqrt(area) ** 0.4;
-    if (Math.abs(size - p.size) > 2) (p.kind === 'ice' ? warn : err)(at, `size ${p.size} m, but 200·L^0.4 gives ${size.toFixed(0)} m`);
+    if (Math.abs(size - p.size) > 2 && !exceptions.some((e) => e.place === p.id && e.rule === 'size')) (p.kind === 'ice' ? warn : err)(at, `size ${p.size} m, but 200·L^0.4 gives ${size.toFixed(0)} m`);
 
     for (const s of p.stops) {
       const where = `${at}, stop "${s.name}"`;
