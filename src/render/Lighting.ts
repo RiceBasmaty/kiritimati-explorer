@@ -1,14 +1,26 @@
 /**
- * Lighting rig: one directional sun with soft shadows in a box that follows the
- * camera focus (snapped to shadow texels to stop shimmering), plus a
- * hemisphere light (sky above, sea bounce below). Driven by a TimeOfDay.
+ * Lighting rig: the sun as cascaded shadow maps fitted to the camera's view (three's CSM),
+ * soft at the cascade seams, plus a hemisphere light (sky above, ground bounce below).
+ * Driven by a TimeOfDay.
+ *
+ * Every lit material in the scene is adopted into the cascades (see `adopt`), so a material
+ * never sees the cascade lights as several suns. The cascade lights live in a group that
+ * cancels the floating origin while the scene renders.
  */
 import * as THREE from 'three';
+import { CSM } from 'three/examples/jsm/csm/CSM.js';
 import { globalUniforms } from '../style/materials';
 import { color } from '../style/palette';
 import { sunDirection, type TimeOfDay } from '../style/timeOfDay';
 
+/** Shadows reach this far from the camera (m): past it, baked occlusion and haze carry depth. */
+const SHADOW_FAR = 600;
+const CASCADES = 3;
+
+const LIT = [THREE.MeshLambertMaterial, THREE.MeshStandardMaterial, THREE.MeshPhysicalMaterial, THREE.MeshToonMaterial, THREE.MeshPhongMaterial];
+
 export class Lighting {
+  /** Kept for code that reads the sun's colour; it gives no light of its own (the cascades do). */
   readonly sun = new THREE.DirectionalLight();
   readonly hemi = new THREE.HemisphereLight();
   /**
@@ -17,63 +29,133 @@ export class Lighting {
    * lamps only glow (packages load with lights: false).
    */
   readonly player = new THREE.PointLight(0xffe3ad, 0, 40, 1.6);
+  /** Holds the cascade lights: offset by +origin during render so they stay in render space. */
+  readonly csmRoot = new THREE.Group();
+  private csm: CSM | null = null;
   private readonly dir = new THREE.Vector3();
-  private shadowExtent = 70;
+  private readonly adopted = new WeakSet<THREE.Material>();
+  private mapSize = 2048;
+  private cameraKey = '';
+  private tod: TimeOfDay;
 
-  constructor(scene: THREE.Scene, tod: TimeOfDay) {
+  constructor(private readonly scene: THREE.Scene, tod: TimeOfDay) {
+    this.tod = tod;
     this.sun.name = 'sun';
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.35;
-    this.sun.shadow.radius = 1.2;
+    this.sun.intensity = 0;
     this.player.name = 'player-light';
-    scene.add(this.sun, this.sun.target, this.hemi, this.player);
+    this.csmRoot.name = 'csm';
+    scene.add(this.sun, this.hemi, this.player, this.csmRoot);
     this.apply(tod);
   }
 
+  /** Start the cascades for the camera that renders the scene. */
+  attachCamera(camera: THREE.PerspectiveCamera): void {
+    this.csm?.remove();
+    this.csm?.dispose();
+    this.csm = new CSM({
+      camera,
+      parent: this.csmRoot,
+      cascades: CASCADES,
+      maxFar: SHADOW_FAR,
+      mode: 'practical',
+      shadowMapSize: this.mapSize || 1024,
+      shadowBias: -0.0002,
+      lightDirection: this.dir.clone().negate(),
+      lightIntensity: this.tod.sunIntensity,
+      lightMargin: 300,
+      lightFar: 1500,
+    });
+    this.csm.fade = true;
+    this.apply(this.tod);
+    this.setShadowMapSize(this.mapSize);
+  }
+
   apply(tod: TimeOfDay): void {
+    this.tod = tod;
     sunDirection(tod, this.dir);
     this.sun.color.copy(color(tod.sunColor));
-    this.sun.intensity = tod.sunIntensity;
     this.hemi.color.copy(color(tod.hemiSky));
     this.hemi.groundColor.copy(color(tod.hemiGround));
     this.hemi.intensity = tod.hemiIntensity;
+    if (this.csm) {
+      this.csm.lightDirection.copy(this.dir).negate();
+      this.csm.lightIntensity = tod.sunIntensity;
+      for (const l of this.csm.lights) {
+        l.color.copy(color(tod.sunColor));
+        l.intensity = tod.sunIntensity;
+      }
+    }
     globalUniforms.uShadowTint.value.copy(color(tod.shadowTint));
     globalUniforms.uShadowTintStrength.value = tod.shadowTintStrength;
     globalUniforms.uRimColor.value.copy(color(tod.sunColor));
     globalUniforms.uRimStrength.value = tod.rimStrength;
   }
 
-  /** 0 disables shadows. */
-  setShadowMapSize(size: number, extent = 70): void {
-    this.sun.castShadow = size > 0;
-    this.shadowExtent = extent;
-    if (size > 0 && this.sun.shadow.mapSize.x !== size) {
-      this.sun.shadow.mapSize.set(size, size);
-      this.sun.shadow.map?.dispose();
-      this.sun.shadow.map = null;
-    }
-    const cam = this.sun.shadow.camera;
-    cam.left = -extent;
-    cam.right = extent;
-    cam.top = extent;
-    cam.bottom = -extent;
-    cam.near = 1;
-    cam.far = 400;
-    cam.updateProjectionMatrix();
+  /** Shadow map size per cascade; 0 disables shadows (the sun still lights). */
+  setShadowMapSize(size: number): void {
+    this.mapSize = size;
+    if (!this.csm) return;
+    this.csm.lights.forEach((l, i) => {
+      l.castShadow = size > 0;
+      if (size > 0 && l.shadow.mapSize.x !== size) {
+        l.shadow.mapSize.set(size, size);
+        l.shadow.map?.dispose();
+        l.shadow.map = null;
+      }
+      // Bias grows with each cascade's texel size: no acne at a low sun, no floating shadows near.
+      l.shadow.normalBias = [0.04, 0.12, 0.35][i] ?? 0.5;
+      l.shadow.radius = 2;
+    });
+    this.csm.shadowMapSize = Math.max(size, 256);
   }
 
-  /** Centre the shadow box on the focus point. */
-  /** Keep the player light just above and ahead of what the player controls. */
+  /** The camera's field of view, aspect or range changed: refit the cascade splits. */
+  cameraChanged(): void {
+    this.csm?.updateFrustums();
+  }
+
+  /** Keep the player light just above what the player controls. */
   followPlayer(x: number, y: number, z: number): void {
     this.player.position.set(x, y + 3, z);
   }
 
-  follow(focus: THREE.Vector3): void {
-    const texel = (this.shadowExtent * 2) / Math.max(this.sun.shadow.mapSize.x, 1);
-    const fx = Math.round(focus.x / texel) * texel;
-    const fz = Math.round(focus.z / texel) * texel;
-    this.sun.target.position.set(fx, 0, fz);
-    this.sun.position.set(fx + this.dir.x * 200, this.dir.y * 200, fz + this.dir.z * 200);
-    this.sun.target.updateMatrixWorld();
+  /**
+   * Before each render, with the scene shifted by −origin and the camera in render space:
+   * adopt new materials and fit the cascades to the view.
+   */
+  beforeRender(originX: number, originZ: number): void {
+    if (!this.csm) return;
+    const c = this.csm.camera as THREE.PerspectiveCamera;
+    const key = `${c.fov}:${c.aspect}:${c.near}:${c.far}`;
+    if (key !== this.cameraKey) {
+      this.cameraKey = key;
+      this.csm.updateFrustums();
+    }
+    this.csmRoot.position.set(originX, 0, originZ);
+    this.csmRoot.updateMatrixWorld(true);
+    this.csm.update();
+  }
+
+  /** Adopt every lit material in the scene into the cascades (cheap; call now and then). */
+  adoptMaterials(): void {
+    if (!this.csm) return;
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      for (const mat of Array.isArray(m) ? m : [m]) this.adopt(mat);
+    });
+  }
+
+  private adopt(m: THREE.Material): void {
+    if (this.adopted.has(m) || !LIT.some((k) => m instanceof k)) return;
+    this.adopted.add(m);
+    const own = m.onBeforeCompile;
+    this.csm!.setupMaterial(m);
+    const cascades = m.onBeforeCompile;
+    m.onBeforeCompile = (shader, renderer) => {
+      own.call(m, shader, renderer);
+      cascades.call(m, shader, renderer);
+    };
+    m.needsUpdate = true;
   }
 }

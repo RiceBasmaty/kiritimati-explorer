@@ -67,10 +67,12 @@ export function fixedCamera(position: Point, target: Point, fov = 50): ShotPrese
  * Presets at places, built from world.json at run time:
  * - `place:<id>:top[:x0,y0,x1,y1]` straight down over the place (or a place-local box), no fog;
  * - `place:<id>:eye[:<stop name>]` standing at a stop (default the first), eyes 1.7 m above the
- *   ground, looking towards the place's centre or, from the centre, along the land.
+ *   ground, looking towards the place's centre or, from the centre, along the land;
+ * - `place:<id>:view:x,y,h,tx,ty,th` a free pose in place-local metres (x east, y south), the eye
+ *   h metres above the ground at (x, y), looking at th metres above the ground at (tx, ty).
  */
 function placePreset(game: Game, name: string): ShotPreset | null {
-  const m = /^place:([a-z]+):(top|eye)(?::(.+))?$/.exec(name);
+  const m = /^place:([a-z]+):(top|eye|view)(?::(.+))?$/.exec(name);
   const w = game.world;
   if (!m || !(w instanceof OpenWorld)) return null;
   const [, id, kind, arg] = m;
@@ -95,6 +97,19 @@ function placePreset(game: Game, name: string): ShotPreset | null {
       noFog: true,
     };
   }
+  const gy = (x: number, z: number): number => Math.max(0, w.groundAt(x, z) ?? 0);
+  if (kind === 'view') {
+    const [x, y, h, tx, ty, th] = (arg ?? '').split(',').map(Number) as [number, number, number, number, number, number];
+    const px = p.x + x, pz = p.y + y, qx = p.x + tx, qz = p.y + ty;
+    return {
+      name,
+      description: `${p.name}, free view`,
+      boat,
+      simulate: 1,
+      camera: { kind: 'fixed', position: { x: px, y: gy(px, pz) + h, z: pz }, target: { x: qx, y: gy(qx, qz) + th, z: qz }, fov: 60 },
+      hud: false,
+    };
+  }
   const stop = (arg ? p.stops.find((s) => s.name === decodeURIComponent(arg)) : p.stops[0]) ?? p.stops[0]!;
   const sx = p.x + stop.x, sz = p.y + stop.y;
   // Face the highest peak (or the middle of the place, or along the land from the middle).
@@ -104,7 +119,6 @@ function placePreset(game: Game, name: string): ShotPreset | null {
   if (Math.hypot(tx - sx, tz - sz) < 120) [tx, tz] = [sx + 300, sz];
   const dir = Math.hypot(tx - sx, tz - sz);
   const lx = sx + ((tx - sx) / dir) * 250, lz = sz + ((tz - sz) / dir) * 250;
-  const gy = (x: number, z: number): number => Math.max(0, w.groundAt(x, z) ?? 0);
   return {
     name,
     description: `${p.name}, standing at ${stop.name}`,

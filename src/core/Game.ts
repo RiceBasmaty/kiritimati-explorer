@@ -4,6 +4,7 @@
  * about all of them, which keeps each system independently testable.
  */
 import * as THREE from 'three';
+import '../render/haze';
 import { Boat } from '../boat/Boat';
 import { type BoatInput, pointOfSail, sailEfficiency, trueWindAngle } from '../boat/BoatPhysics';
 import { BOAT_CAMERA, CAR_CAMERA, ChaseCamera } from '../camera/ChaseCamera';
@@ -54,6 +55,8 @@ export interface GameOptions {
   quality?: QualityLevel['name'];
   /** Tone mapping for the colour comparison: ACES filmic (default) or neutral. */
   tonemap?: 'aces' | 'neutral';
+  /** Time of day to start in (dev: `?tod=golden-hour`). */
+  timeOfDay?: TimeOfDay;
   /** Start off this place (world.json id), e.g. ?at=norfolk. Default: the voyage start at Sydney. */
   at?: string;
 }
@@ -71,7 +74,7 @@ export class Game {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly quality: AdaptiveQuality;
-  readonly timeOfDay: TimeOfDay = AFTERNOON;
+  readonly timeOfDay: TimeOfDay;
 
   readonly sky: Sky;
   readonly lighting: Lighting;
@@ -119,6 +122,8 @@ export class Game {
   private readonly windSample: WindSample = { from: 0, strength: 1, dirX: 0, dirZ: 0 };
   /** Floating origin: the scene is rendered relative to this point (world metres). */
   readonly origin = { x: 0, z: 0 };
+  /** Seconds until lit materials are next adopted into the shadow cascades. */
+  private adoptTimer = 0;
 
   constructor(private readonly container: HTMLElement, private readonly opts: GameOptions = {}) {
     this.events = new EventBus<GameEvents>({ debug: !!opts.debug && import.meta.env.DEV });
@@ -141,6 +146,7 @@ export class Game {
     this.renderer.domElement.classList.add('game-canvas');
     container.appendChild(this.renderer.domElement);
 
+    this.timeOfDay = opts.timeOfDay ?? AFTERNOON;
     this.sky = new Sky(this.scene, this.timeOfDay);
     this.lighting = new Lighting(this.scene, this.timeOfDay);
     this.seabed = new SeabedMap(WORLD.SEABED_SIZE, q.seabedResolution);
@@ -153,6 +159,7 @@ export class Game {
 
     this.chase = new ChaseCamera(this.renderer.domElement);
     this.post = new PostFX(this.renderer, this.scene, this.chase.camera, q);
+    this.lighting.attachCamera(this.chase.camera);
     if (opts.tonemap) this.post.setToneMapping(opts.tonemap);
 
     const ui = (this.ui = document.createElement('div'));
@@ -217,7 +224,7 @@ export class Game {
   private applyQuality(level: QualityLevel, reason: 'auto' | 'manual', emit = true): void {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, level.maxPixelRatio));
     this.ocean.setQuality(level);
-    this.lighting.setShadowMapSize(level.shadowMapSize, level.shadowMapSize >= 2048 ? 85 : 65);
+    this.lighting.setShadowMapSize(level.shadowMapSize);
     this.sky.setCloudLayers(level.cloudLayers);
     this.seabed.setResolution(level.seabedResolution);
     this.culler.factor = level.detailDistance;
@@ -232,6 +239,7 @@ export class Game {
     this.renderer.setSize(w, h, false);
     this.post.setSize(w, h);
     this.chase.setAspect(w / h);
+    this.lighting.cameraChanged();
   };
 
   // --- Simulation (fixed step) ---------------------------------------------
@@ -324,7 +332,6 @@ export class Game {
 
     // Shadows and seabed follow what the camera is looking at.
     const focus = this.chase.override ? new THREE.Vector3(this.chase.override.target.x, 0, this.chase.override.target.z) : pos;
-    this.lighting.follow(focus);
     this.lighting.followPlayer(pos.x, pos.y, pos.z);
     for (const f of this.onFrame) f(dt, cam);
     this.culler.update(dt, this.chase.camera.position);
@@ -335,6 +342,12 @@ export class Game {
     cam.position.x -= ox;
     cam.position.z -= oz;
     cam.updateMatrixWorld();
+    this.adoptTimer -= dt;
+    if (this.adoptTimer <= 0) {
+      this.adoptTimer = 1;
+      this.lighting.adoptMaterials();
+    }
+    this.lighting.beforeRender(ox, oz);
     if (this.seabed.update(this.renderer, this.scene, focus.x, focus.z, ox, oz)) this.ocean.syncSeabed(ox, oz);
     this.post.render(dt);
     cam.position.x += ox;

@@ -37,7 +37,7 @@ export class PostFX {
     this.composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: quality.msaa });
     this.composer.addPass(new RenderPass(scene, camera));
     this.bloom = new BloomEffect({ luminanceThreshold: 1.25, luminanceSmoothing: 0.3, intensity: 0.85, mipmapBlur: true, radius: 0.7 });
-    this.toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
+    this.toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
     this.lut = new LUT3DEffect(createGradingLut());
     this.vignette = new VignetteEffect({ offset: 0.4, darkness: 0.28 });
     this.setQuality(quality);
@@ -56,7 +56,7 @@ export class PostFX {
     this.composer.addPass(this.effectPass);
   }
 
-  /** ACES filmic (default) or Khronos PBR Neutral, for the colour comparison (?tonemap=neutral). */
+  /** Khronos PBR Neutral (default, approved) or ACES filmic, for comparison (?tonemap=aces). */
   setToneMapping(mode: 'aces' | 'neutral'): void {
     this.toneMapping.mode = mode === 'neutral' ? ToneMappingMode.NEUTRAL : ToneMappingMode.ACES_FILMIC;
   }

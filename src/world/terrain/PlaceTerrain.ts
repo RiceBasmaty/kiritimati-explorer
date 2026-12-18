@@ -267,28 +267,31 @@ export class PlaceTerrain {
    * the flanks from ridged noise laid along the range (across a cone: radial), so slopes are
    * not smooth cones. Summits keep their exact height.
    */
+  private readonly cand: number[] = [];
+
   mountain(x: number, y: number): MountainSample {
     const P = this.file.peaks;
     if (!P.length) return { h: 0, foot: 0, summit: 1 };
     let best = 0, foot = 0, summit = 1;
-    // Frame for the spur noise: along and across the dominant feature.
-    let along = 0, across = 0;
+    // Every feature that rises here (cone or ridge) with its own frame for the spur noise:
+    // along and across it. Spurs are blended between features by a soft maximum, so the
+    // ground never jumps where one feature takes over from another.
+    const cand = this.cand;
+    cand.length = 0;
     for (const k of P) {
       const dx = x - k.x, dy = y - k.y, r = Math.hypot(dx, dy);
       summit = Math.min(summit, r / k.radius);
       foot = Math.max(foot, smooth(k.radius * 2.4, k.radius * 0.8, r));
-      if (r >= k.radius) continue;
+      // Lobes reach out to radius / 0.7 (noise2 stays within ±1, so lobe >= 0.7).
+      if (r >= k.radius / 0.7) continue;
       // An irregular footprint: lobes and bays around the peak; the summit cone itself unchanged.
       const a = Math.atan2(dy, dx);
       const lobe = 1 + 0.3 * noise2(Math.cos(a) * 1.6 + k.x * 0.013, Math.sin(a) * 1.6 + k.y * 0.013, this.seed + 15);
       const re = r * (1 + (lobe - 1) * smooth(0, k.radius * 0.35, r));
       if (re >= k.radius) continue;
       const v = k.gameM * (1 - re / k.radius) ** 1.5;
-      if (v > best) {
-        best = v;
-        across = r;
-        along = Math.atan2(dy, dx) * k.radius * 0.55;
-      }
+      best = Math.max(best, v);
+      cand.push(v, a * k.radius * 0.55, r);
     }
     for (const g of this.ridges) {
       const px = x - g.ax, py = y - g.ay;
@@ -302,24 +305,35 @@ export class PlaceTerrain {
       const W = Math.max(60, (crest * 1.5) / 0.62);
       foot = Math.max(foot, smooth(W * 2.4, W * 0.8, q));
       if (q >= W) continue;
-      const v = crest * (1 - q / W) ** 1.5;
-      if (v > best) {
-        best = v;
-        along = t * g.L;
-        across = q;
-      }
+      // Fade in from each end: past its ends a ridge is wider than the peak cones it joins,
+      // and a hard end would leave a wall where the ridge stops.
+      const ends = smooth(0, A.radius * 0.5, t * g.L) * smooth(0, B.radius * 0.5, (1 - t) * g.L);
+      const v = crest * (1 - q / W) ** 1.5 * ends;
+      if (v <= 0) continue;
+      best = Math.max(best, v);
+      cand.push(v, t * g.L, q);
     }
     if (best <= 0) return { h: 0, foot, summit };
-    // Warp the frame a little so spurs wander.
     const s = this.seed;
-    along += 35 * noise2(x / 310, y / 310, s + 11);
-    across += 35 * noise2(x / 310 + 5.2, y / 310 - 1.3, s + 12);
-    // Spurs run down the flanks: features long across the range, short along it.
-    const spur = ridged(along / 95, across / 330, 4, s + 13) - 0.42;
+    // Warp the frame a little so spurs wander.
+    const wa = 35 * noise2(x / 310, y / 310, s + 11);
+    const wc = 35 * noise2(x / 310 + 5.2, y / 310 - 1.3, s + 12);
     const breakup = fbm(x / 650, y / 650, 2, s + 14);
     const keep = smooth(0.06, 0.3, summit); // summits stay exact
-    const amp = Math.min(0.22 * best, SPUR_MAX) * keep;
-    const h = best * (1 + 0.1 * breakup * keep) + amp * spur * 2;
+    // Soft maximum over the features: within a few metres of the highest, frames blend.
+    const T = 1.5 + 0.04 * best;
+    let sw = 0, sh = 0;
+    for (let i = 0; i < cand.length; i += 3) {
+      const v = cand[i]!;
+      if (v < best - 6 * T) continue;
+      const w = Math.exp((v - best) / T);
+      // Spurs run down the flanks: features long across the range, short along it.
+      const spur = ridged((cand[i + 1]! + wa) / 95, (cand[i + 2]! + wc) / 330, 4, s + 13) - 0.42;
+      const amp = Math.min(0.22 * v, SPUR_MAX) * keep;
+      sw += w;
+      sh += w * (v * (1 + 0.1 * breakup * keep) + amp * spur * 2);
+    }
+    const h = sh / sw;
     return { h: Math.max(0, h), foot, summit };
   }
 
@@ -332,7 +346,7 @@ export class PlaceTerrain {
     for (const k of this.cliffs) {
       if (!k.index.inside(x, y)) continue;
       const n = noise2(x / 85, y / 85, this.seed + 21) * 0.5 + 0.5;
-      c = Math.max(c, k.strength >= 1 ? 1 : smooth(1 - k.strength - 0.07, 1 - k.strength + 0.07, n));
+      c = Math.max(c, k.strength >= 1 ? 1 : smooth(1 - k.strength - 0.15, 1 - k.strength + 0.15, n));
     }
     if (c > 0) for (const b of this.file.beaches ?? []) c *= smooth(b.r, b.r + 35, Math.hypot(x - b.x, y - b.y));
     return c;
@@ -352,8 +366,10 @@ export class PlaceTerrain {
     return this.land(x, y, d, this.cliffAt(x, y), this.mountain(x, y));
   }
 
-  private land(x: number, y: number, d: number, cliff: number, m: MountainSample): number {
+  private land(x: number, y: number, d: number, cliffIn: number, m: MountainSample): number {
     const p = this.profile;
+    // A cliff is a shore feature: inland its region lets go, so the plateau never ends in a step.
+    const cliff = cliffIn * smooth(320, 140, d);
     const s = this.seed;
     // Beach then a low bank: 0.2 m at the waterline to about 1.4 m at `beach`, easing up to `top`.
     let h = d < p.beach ? 0.2 + (1.2 * d) / p.beach : p.top - (p.top - 1.4) * Math.exp(-(d - p.beach) / 45);

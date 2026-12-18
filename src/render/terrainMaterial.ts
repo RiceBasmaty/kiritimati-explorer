@@ -63,6 +63,23 @@ export function terrainMaterial(p: TerrainPalette): THREE.MeshLambertMaterial {
   return m;
 }
 
+let depth: THREE.MeshDepthMaterial | null = null;
+
+/** Shadow-caster material for terrain tiles: the same geomorph, so casters and receivers agree. */
+export function terrainDepthMaterial(): THREE.MeshDepthMaterial {
+  if (depth) return depth;
+  depth = new THREE.MeshDepthMaterial();
+  depth.name = 'terrain-depth';
+  depth.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, terrainUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nattribute vec2 morph;\nuniform vec2 uLodCenter;\nuniform float uLodR[${SLOTS}];`)
+      .replace('#include <begin_vertex>', MORPH);
+  };
+  depth.customProgramCacheKey = () => 'terrain-depth-v1';
+  return depth;
+}
+
 const VERTEX_PARS = /* glsl */ `
 attribute vec2 morph;
 attribute vec4 ground;
@@ -79,7 +96,7 @@ varying vec2 vPaintAbs;
 varying vec3 vUp;
 `;
 
-const VERTEX_MORPH = /* glsl */ `
+const MORPH = /* glsl */ `
 vec3 transformed = vec3(position);
 {
   vec4 wp0 = modelMatrix * vec4(position, 1.0);
@@ -88,6 +105,9 @@ vec3 transformed = vec3(position);
   float k = smoothstep(r * 0.6, r * 0.95, distance(wp0.xz, uLodCenter));
   transformed.y = mix(position.y, morph.x, k);
 }
+`;
+
+const VERTEX_MORPH = /* glsl */ `${MORPH}
 vLocal = position.xz;
 vH = transformed.y;
 vGround = ground;

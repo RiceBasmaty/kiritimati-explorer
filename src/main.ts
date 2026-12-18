@@ -2,6 +2,7 @@ import './styles/main.css';
 import { Game } from './core/Game';
 import type { QualityLevel } from './core/Quality';
 import { applyCssPalette } from './style/palette';
+import { PRESETS as TIMES_OF_DAY } from './style/timeOfDay';
 
 function showFatal(message: string): void {
   const box = document.createElement('div');
@@ -32,8 +33,9 @@ async function boot(): Promise<void> {
   const shot = params.get('shot');
   const quality = params.get('quality') as QualityLevel['name'] | null;
   const at = params.get('at');
-  const tonemap = params.get('tonemap') === 'neutral' ? 'neutral' : undefined;
-  const game = new Game(container, { debug: params.has('debug') || params.has('perf'), skipTitle: !!shot, ...(quality ? { quality } : {}), ...(at ? { at } : {}), ...(tonemap ? { tonemap } : {}) });
+  const tonemap = params.get('tonemap') === 'aces' ? 'aces' : undefined;
+  const tod = TIMES_OF_DAY.find((t) => t.name === params.get('tod'));
+  const game = new Game(container, { ...(tod ? { timeOfDay: tod } : {}), debug: params.has('debug') || params.has('perf'), skipTitle: !!shot, ...(quality ? { quality } : {}), ...(at ? { at } : {}), ...(tonemap ? { tonemap } : {}) });
   if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
   await game.init();
   document.body.classList.add('ready');

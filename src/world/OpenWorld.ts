@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { paletteFor } from '../palettes';
-import { setLodRanges, terrainMaterial, terrainUniforms } from '../render/terrainMaterial';
+import { setLodRanges, terrainDepthMaterial, terrainMaterial, terrainUniforms } from '../render/terrainMaterial';
 import { stylisedMaterial } from '../style/materials';
 import { color, shade } from '../style/palette';
 import { SEABED_LAYER } from '../kit/terrain';
@@ -351,6 +351,11 @@ export class OpenWorld implements WorldView {
         const mesh = new THREE.Mesh(g, p.material);
         mesh.name = `tile:${m.id}:${m.key}`;
         mesh.receiveShadow = true;
+        // Near tiles cast too (hills shade valleys at a low sun); far ones lie past the cascades.
+        if (t.size <= 256) {
+          mesh.castShadow = true;
+          mesh.customDepthMaterial = terrainDepthMaterial();
+        }
         mesh.layers.enable(SEABED_LAYER);
         mesh.matrixAutoUpdate = false;
         // Detail is centred on the player, in render space (the scene moves with the floating origin).
