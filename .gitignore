@@ -11,3 +11,4 @@ __pycache__/
 tools/blender/.venv/
 tools/blender/out/
 *.blend1
+src/.scratch/
